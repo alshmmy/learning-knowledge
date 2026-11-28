@@ -1,0 +1,6 @@
+{
+  "name": "全科知识图谱与错题自适应系统",
+  "description": "中国小学到高中全学科知识脉络，提供智能错因溯源、跨学科关联图谱、错题智能重练组卷与个性化学习进度报告。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

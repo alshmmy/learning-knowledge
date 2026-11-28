@@ -1,0 +1,104 @@
+import React from 'react';
+import { AppTab } from '../types/curriculum';
+
+interface TopBarProps {
+  activeTab: AppTab;
+  onSelectTab: (tab: AppTab) => void;
+  unmasteredCount: number;
+  onQuickStartExam: () => void;
+}
+
+const NAV_ITEMS: { id: AppTab; label: string }[] = [
+  { id: 'graph', label: '知识图谱' },
+  { id: 'practice', label: '学科练习' },
+  { id: 'mistakes', label: '错题组卷' },
+  { id: 'report', label: '学情报告' },
+  { id: 'architecture', label: '架构方案' },
+];
+
+export const TopBar: React.FC<TopBarProps> = ({
+  activeTab,
+  onSelectTab,
+  unmasteredCount,
+  onQuickStartExam,
+}) => {
+  return (
+    <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200/80 no-print">
+      <div className="max-w-[1360px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+        {/* Zone 1: Single-line Brand Wordmark */}
+        <button
+          type="button"
+          onClick={() => onSelectTab('graph')}
+          className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
+        >
+          脉络学研
+        </button>
+
+        {/* Zone 2: 5 concise single-line navigation links */}
+        <nav
+          aria-label="主导航"
+          className="hidden md:flex items-center gap-7 text-sm font-medium"
+        >
+          {NAV_ITEMS.map((item) => {
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectTab(item.id)}
+                className={`relative py-5 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded ${
+                  isActive
+                    ? 'text-blue-700 font-semibold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {item.label}
+                {isActive && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-x-0 bottom-0 h-0.5 bg-blue-700"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Zone 3: 1 primary action */}
+        <div className="flex items-center shrink-0">
+          <button
+            type="button"
+            onClick={onQuickStartExam}
+            className="px-4 py-2 text-xs sm:text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-blue-700 tabular-nums"
+          >
+            智能错题重练{unmasteredCount > 0 ? ` (${unmasteredCount})` : ''}
+          </button>
+        </div>
+      </div>
+
+      {/* Compact mobile navigation row */}
+      <nav
+        aria-label="移动端导航"
+        className="md:hidden flex items-center gap-4 px-4 py-2 border-t border-slate-100 overflow-x-auto text-xs font-medium"
+      >
+        {NAV_ITEMS.map((item) => {
+          const isActive = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onSelectTab(item.id)}
+              className={`py-1.5 px-2 whitespace-nowrap shrink-0 rounded transition-colors ${
+                isActive
+                  ? 'text-blue-700 bg-blue-50 font-semibold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {item.label}
+            </button>
+          );
+        })}
+      </nav>
+    </header>
+  );
+};

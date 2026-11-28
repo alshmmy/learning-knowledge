@@ -1,0 +1,723 @@
+import express from 'express';
+import dotenv from 'dotenv';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { GoogleGenAI, Type } from '@google/genai';
+
+dotenv.config();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const app = express();
+const PORT = 3000;
+
+// Allow compressed base64 mistake photos up to 6MB
+app.use(express.json({ limit: '6mb' }));
+
+// ================= Server-Side Mistake Database (JSON File Store) =================
+const DATA_DIR = path.resolve(__dirname, 'data');
+const MISTAKES_DB_PATH = path.join(DATA_DIR, 'mistakes-db.json');
+
+interface StoredMistakeRecord {
+  id: string;
+  questionId: string;
+  selectedOptionIndex?: number;
+  userAnswerDisplay: string;
+  timestamp: string;
+  errorType: string;
+  problemPoint: string;
+  errorPoint: string;
+  linkedFoundationNodeId: string;
+  rootCauseReason: string;
+  personalNote: string;
+  retryCount: number;
+  consecutiveCorrect: number;
+  status: 'unmastered' | 'reviewing' | 'mastered';
+  photoDataUrl?: string;
+  isCustomUpload?: boolean;
+  customQuestion?: {
+    id: string;
+    type: 'choice' | 'multi_choice' | 'fill_blank' | 'judge';
+    stage: 'primary' | 'junior' | 'senior';
+    gradeLabel: string;
+    subject: string;
+    knowledgeNodeId: string;
+    title: string;
+    stem: string;
+    correctAnswers?: string[];
+    analysis: string;
+  };
+}
+
+function ensureDataDir() {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+}
+
+function readMistakesDb(): StoredMistakeRecord[] {
+  ensureDataDir();
+  if (!fs.existsSync(MISTAKES_DB_PATH)) {
+    return [];
+  }
+  try {
+    const raw = fs.readFileSync(MISTAKES_DB_PATH, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeMistakesDb(records: StoredMistakeRecord[]) {
+  ensureDataDir();
+  fs.writeFileSync(MISTAKES_DB_PATH, JSON.stringify(records, null, 2), 'utf-8');
+}
+
+function isSafeImageDataUrl(val: unknown): val is string {
+  if (typeof val !== 'string') return false;
+  return /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(val) && val.length <= 5_500_000;
+}
+
+// ================= Domestic Chinese AI & Gemini Gateway =================
+type AiProviderId = 'doubao' | 'qwen' | 'deepseek' | 'kimi' | 'gemini';
+
+interface DomesticProviderConfig {
+  id: Exclude<AiProviderId, 'gemini'>;
+  label: string;
+  endpoint: string;
+  apiKey: string | undefined;
+  textModel: string;
+  visionModel?: string;
+  secretEnvName: string;
+}
+
+function getDomesticProviders(): Record<Exclude<AiProviderId, 'gemini'>, DomesticProviderConfig> {
+  return {
+    doubao: {
+      id: 'doubao',
+      label: '豆包 Doubao（火山方舟）',
+      endpoint: 'https://ark.cn-beijing.volces.com/api/v3/chat/completions',
+      apiKey: process.env.DOUBAO_API_KEY?.trim(),
+      textModel: process.env.DOUBAO_MODEL?.trim() || 'doubao-1-5-pro-32k-250115',
+      visionModel: process.env.DOUBAO_VISION_MODEL?.trim() || 'doubao-1-5-vision-pro-32k-250115',
+      secretEnvName: 'DOUBAO_API_KEY',
+    },
+    qwen: {
+      id: 'qwen',
+      label: '通义千问 Qwen（阿里云）',
+      endpoint: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
+      apiKey: process.env.QWEN_API_KEY?.trim(),
+      textModel: process.env.QWEN_MODEL?.trim() || 'qwen-plus',
+      visionModel: process.env.QWEN_VISION_MODEL?.trim() || 'qwen-vl-max',
+      secretEnvName: 'QWEN_API_KEY',
+    },
+    deepseek: {
+      id: 'deepseek',
+      label: 'DeepSeek（深度求索）',
+      endpoint: 'https://api.deepseek.com/v1/chat/completions',
+      apiKey: process.env.DEEPSEEK_API_KEY?.trim(),
+      textModel: process.env.DEEPSEEK_MODEL?.trim() || 'deepseek-chat',
+      secretEnvName: 'DEEPSEEK_API_KEY',
+    },
+    kimi: {
+      id: 'kimi',
+      label: 'Kimi（月之暗面）',
+      endpoint: 'https://api.moonshot.cn/v1/chat/completions',
+      apiKey: process.env.KIMI_API_KEY?.trim(),
+      textModel: process.env.KIMI_MODEL?.trim() || 'moonshot-v1-8k',
+      secretEnvName: 'KIMI_API_KEY',
+    },
+  };
+}
+
+function createGeminiClient() {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    return null;
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+async function callOpenAiCompatibleProvider(
+  cfg: DomesticProviderConfig,
+  messages: { role: 'system' | 'user' | 'assistant'; content: unknown }[],
+  options?: { useVision?: boolean; jsonMode?: boolean }
+): Promise<string> {
+  if (!cfg.apiKey) {
+    throw new Error(
+      `服务端未配置 ${cfg.label} 密钥（${cfg.secretEnvName}）。请在环境变量 / Secrets 面板中添加 ${cfg.secretEnvName} 后使用。`
+    );
+  }
+  const model = options?.useVision ? cfg.visionModel || cfg.textModel : cfg.textModel;
+
+  const body: Record<string, unknown> = {
+    model,
+    messages,
+    temperature: 0.4,
+  };
+  if (options?.jsonMode) {
+    body.response_format = { type: 'json_object' };
+  }
+
+  const upstream = await fetch(cfg.endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${cfg.apiKey}`,
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!upstream.ok) {
+    const errText = await upstream.text().catch(() => '');
+    throw new Error(`${cfg.label} 接口返回错误 (${upstream.status})：${errText.slice(0, 220)}`);
+  }
+
+  const data = (await upstream.json()) as {
+    choices?: { message?: { content?: string } }[];
+  };
+  const content = data.choices?.[0]?.message?.content?.trim();
+  if (!content) {
+    throw new Error(`${cfg.label} 未返回有效文本内容`);
+  }
+  return content;
+}
+
+// ================= Health & AI Provider Status =================
+app.get('/api/health', (_req, res) => {
+  const providers = getDomesticProviders();
+  res.json({
+    ok: true,
+    providers: {
+      doubao: Boolean(providers.doubao.apiKey),
+      qwen: Boolean(providers.qwen.apiKey),
+      deepseek: Boolean(providers.deepseek.apiKey),
+      kimi: Boolean(providers.kimi.apiKey),
+      gemini: Boolean(createGeminiClient()),
+    },
+  });
+});
+
+app.get('/api/ai/providers', (_req, res) => {
+  const providers = getDomesticProviders();
+  res.json({
+    providers: [
+      { id: 'doubao', label: providers.doubao.label, configured: Boolean(providers.doubao.apiKey), supportsVision: true },
+      { id: 'qwen', label: providers.qwen.label, configured: Boolean(providers.qwen.apiKey), supportsVision: true },
+      { id: 'deepseek', label: providers.deepseek.label, configured: Boolean(providers.deepseek.apiKey), supportsVision: false },
+      { id: 'kimi', label: providers.kimi.label, configured: Boolean(providers.kimi.apiKey), supportsVision: false },
+      { id: 'gemini', label: 'Gemini（海外通道）', configured: Boolean(createGeminiClient()), supportsVision: true },
+    ],
+  });
+});
+
+// ================= Mistake Database CRUD Routes =================
+app.get('/api/mistakes', (_req, res) => {
+  const records = readMistakesDb();
+  res.json({ mistakes: records });
+});
+
+app.post('/api/mistakes', (req, res) => {
+  const body = req.body ?? {};
+  const title = typeof body.title === 'string' ? body.title.trim().slice(0, 120) : '';
+  const stem = typeof body.stem === 'string' ? body.stem.trim().slice(0, 2000) : '';
+  const stage = ['primary', 'junior', 'senior'].includes(body.stage) ? body.stage : 'junior';
+  const subject = typeof body.subject === 'string' ? body.subject.trim() : 'math';
+  const gradeLabel = typeof body.gradeLabel === 'string' ? body.gradeLabel.trim().slice(0, 30) : '通用年级';
+  const userAnswerDisplay =
+    typeof body.userAnswerDisplay === 'string' ? body.userAnswerDisplay.trim().slice(0, 300) : '拍照错题';
+  const correctAnswer =
+    typeof body.correctAnswer === 'string' ? body.correctAnswer.trim().slice(0, 300) : '';
+  const errorType =
+    typeof body.errorType === 'string' && body.errorType.trim()
+      ? body.errorType.trim().slice(0, 80)
+      : '拍照上传错题';
+  const errorPoint =
+    typeof body.errorPoint === 'string' && body.errorPoint.trim()
+      ? body.errorPoint.trim().slice(0, 500)
+      : '待结合知识点进一步剖析错因';
+  const linkedFoundationNodeId =
+    typeof body.linkedFoundationNodeId === 'string' && body.linkedFoundationNodeId.trim()
+      ? body.linkedFoundationNodeId.trim()
+      : 'pri_math_ratio';
+  const rootCauseReason =
+    typeof body.rootCauseReason === 'string' && body.rootCauseReason.trim()
+      ? body.rootCauseReason.trim().slice(0, 400)
+      : '建议对照关联基础知识点进行巩固练习';
+  const analysis =
+    typeof body.analysis === 'string' && body.analysis.trim()
+      ? body.analysis.trim().slice(0, 1000)
+      : '请结合错因分析与标准答案进行重做巩固。';
+  const personalNote =
+    typeof body.personalNote === 'string' ? body.personalNote.trim().slice(0, 500) : '';
+
+  if (!stem && !isSafeImageDataUrl(body.photoDataUrl)) {
+    res.status(400).json({ error: '请至少填写错题内容或上传一张错题照片。' });
+    return;
+  }
+
+  let safePhotoDataUrl: string | undefined;
+  if (body.photoDataUrl !== undefined) {
+    if (!isSafeImageDataUrl(body.photoDataUrl)) {
+      res.status(400).json({ error: '上传的图片格式不受支持或体积超过限制（仅支持 5MB 以内的 JPG/PNG/WebP）。' });
+      return;
+    }
+    safePhotoDataUrl = body.photoDataUrl;
+  }
+
+  const now = new Date();
+  const timestamp = now.toISOString().slice(0, 16).replace('T', ' ');
+  const customQuestionId = `q_custom_${Date.now()}`;
+  const mistakeId = `m_custom_${Date.now()}`;
+
+  const newRecord: StoredMistakeRecord = {
+    id: mistakeId,
+    questionId: customQuestionId,
+    userAnswerDisplay,
+    timestamp,
+    errorType,
+    problemPoint: rootCauseReason,
+    errorPoint,
+    linkedFoundationNodeId,
+    rootCauseReason,
+    personalNote,
+    retryCount: 0,
+    consecutiveCorrect: 0,
+    status: 'unmastered',
+    photoDataUrl: safePhotoDataUrl,
+    isCustomUpload: true,
+    customQuestion: {
+      id: customQuestionId,
+      type: 'fill_blank',
+      stage,
+      gradeLabel,
+      subject,
+      knowledgeNodeId: linkedFoundationNodeId,
+      title: title || '拍照上传错题',
+      stem: stem || '（见上传错题照片）',
+      correctAnswers: correctAnswer ? [correctAnswer] : ['参考解析'],
+      analysis,
+    },
+  };
+
+  const existing = readMistakesDb();
+  writeMistakesDb([newRecord, ...existing]);
+  res.status(201).json({ mistake: newRecord });
+});
+
+app.patch('/api/mistakes/:id', (req, res) => {
+  const { id } = req.params;
+  const body = req.body ?? {};
+  const records = readMistakesDb();
+  const idx = records.findIndex((r) => r.id === id);
+  if (idx === -1) {
+    res.status(404).json({ error: '未找到对应的服务端错题记录。' });
+    return;
+  }
+
+  const current = records[idx];
+  const updated: StoredMistakeRecord = {
+    ...current,
+    personalNote:
+      typeof body.personalNote === 'string'
+        ? body.personalNote.slice(0, 500)
+        : current.personalNote,
+    retryCount:
+      typeof body.retryCount === 'number' ? body.retryCount : current.retryCount,
+    consecutiveCorrect:
+      typeof body.consecutiveCorrect === 'number'
+        ? body.consecutiveCorrect
+        : current.consecutiveCorrect,
+    status:
+      body.status === 'unmastered' ||
+      body.status === 'reviewing' ||
+      body.status === 'mastered'
+        ? body.status
+        : current.status,
+  };
+  records[idx] = updated;
+  writeMistakesDb(records);
+  res.json({ mistake: updated });
+});
+
+app.delete('/api/mistakes/:id', (req, res) => {
+  const { id } = req.params;
+  const records = readMistakesDb();
+  const next = records.filter((r) => r.id !== id);
+  if (next.length === records.length) {
+    res.status(404).json({ error: '错题记录不存在。' });
+    return;
+  }
+  writeMistakesDb(next);
+  res.json({ ok: true });
+});
+
+// ================= Domestic AI Photo OCR + Mistake Extraction =================
+app.post('/api/ai/ocr-mistake', async (req, res) => {
+  const { imageBase64, provider = 'doubao', availableNodes } = req.body ?? {};
+  if (!isSafeImageDataUrl(imageBase64)) {
+    res.status(400).json({ error: '请上传有效的 JPG/PNG/WebP 错题照片（5MB以内）。' });
+    return;
+  }
+
+  const providers = getDomesticProviders();
+  const nodeHints = Array.isArray(availableNodes)
+    ? availableNodes.slice(0, 30).map((n: { id: string; title: string; subject: string }) => `${n.id}:${n.title}`).join('; ')
+    : '';
+
+  const systemPrompt = `你是中国K12全科教研识图专家。请识别照片中的题目，提取题干、判断学段(primary/junior/senior)和学科(math/chinese/english/physics/chemistry/biology/history/geography/politics/science)，找出学生手写或标记的错误做法（若未看出则给出常见易错点），给出标准答案与解析，并从以下知识点ID中选择最匹配的关联基础知识点ID：${nodeHints}。必须严格输出 JSON 对象，包含字段：title, stem, stage, gradeLabel, subject, userAnswerDisplay, correctAnswer, errorType, errorPoint, linkedFoundationNodeId, rootCauseReason, analysis。`;
+
+  try {
+    if (provider === 'gemini') {
+      const ai = createGeminiClient();
+      if (!ai) {
+        res.status(400).json({ error: '未配置 GEMINI_API_KEY，建议切换至豆包或通义千问。' });
+        return;
+      }
+      const base64Data = imageBase64.split(',')[1];
+      const mimeType = imageBase64.split(';')[0].replace('data:', '');
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: {
+          parts: [
+            { inlineData: { mimeType, data: base64Data } },
+            { text: systemPrompt },
+          ],
+        },
+        config: { responseMimeType: 'application/json' },
+      });
+      const parsed = JSON.parse((response.text ?? '{}').trim());
+      res.json(parsed);
+      return;
+    }
+
+    const cfg = provider === 'qwen' ? providers.qwen : providers.doubao;
+    const raw = await callOpenAiCompatibleProvider(
+      cfg,
+      [
+        { role: 'system', content: systemPrompt },
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: '请识别这张K12错题照片并按JSON格式输出诊断与知识点关联信息：' },
+            { type: 'image_url', image_url: { url: imageBase64 } },
+          ],
+        },
+      ],
+      { useVision: true, jsonMode: true }
+    );
+    const cleaned = raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+    res.json(JSON.parse(cleaned));
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : '识图分析失败';
+    res.status(400).json({ error: msg });
+  }
+});
+
+// ================= Domestic AI Multi-Turn Tutor Chat =================
+app.post('/api/ai/chat', async (req, res) => {
+  const { provider = 'doubao', messages, context } = req.body ?? {};
+  if (!Array.isArray(messages) || messages.length === 0) {
+    res.status(400).json({ error: '请输入要咨询的问题。' });
+    return;
+  }
+
+  const systemContent = [
+    '你是“脉络学研”中国K12全学科智能答疑助教，熟悉小学至高中新课标、知识图谱纵向衔接与跨学科关联。',
+    '回答风格：直接指出思维卡点，用清晰的步骤拆解问题，并主动点明题目涉及的前置基础知识点与避坑提醒。',
+    context
+      ? `【当前讨论题目上下文】\n学段学科：${context.stageLabel || ''} · ${context.subjectLabel || ''}\n题目：${context.stem || ''}\n学生错解：${context.userAnswer || ''}\n标准答案：${context.correctAnswer || ''}\n问题点：${context.errorType || ''}\n关联基础节点：${context.foundationTitle || ''}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const safeHistory = messages
+    .slice(-10)
+    .filter(
+      (m: { role?: unknown; content?: unknown }) =>
+        (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string'
+    )
+    .map((m: { role: 'user' | 'assistant'; content: string }) => ({
+      role: m.role,
+      content: m.content.slice(0, 2000),
+    }));
+
+  try {
+    if (provider === 'gemini') {
+      const ai = createGeminiClient();
+      if (!ai) {
+        res.status(400).json({ error: '未配置 GEMINI_API_KEY，请在服务端 Secrets 配置或切换至豆包 / DeepSeek / 通义千问。' });
+        return;
+      }
+      const promptText = safeHistory
+        .map((m) => `${m.role === 'user' ? '学生' : '助教'}：${m.content}`)
+        .join('\n');
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: promptText,
+        config: { systemInstruction: systemContent },
+      });
+      res.json({ reply: (response.text ?? '').trim(), providerLabel: 'Gemini' });
+      return;
+    }
+
+    const providers = getDomesticProviders();
+    const key = (['doubao', 'qwen', 'deepseek', 'kimi'] as const).includes(provider)
+      ? (provider as 'doubao' | 'qwen' | 'deepseek' | 'kimi')
+      : 'doubao';
+    const cfg = providers[key];
+
+    const reply = await callOpenAiCompatibleProvider(cfg, [
+      { role: 'system', content: systemContent },
+      ...safeHistory,
+    ]);
+    res.json({ reply, providerLabel: cfg.label });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'AI 问答请求失败';
+    res.status(400).json({ error: msg });
+  }
+});
+
+// ================= Single-Click Mistake Diagnosis (Supports Domestic Providers + Gemini) =================
+app.post('/api/diagnose-mistake', async (req, res) => {
+  const {
+    provider = 'doubao',
+    stageLabel,
+    subjectLabel,
+    questionStem,
+    selectedOption,
+    correctOption,
+    knowledgeTitle,
+    prerequisiteTitles,
+  } = req.body ?? {};
+
+  if (!questionStem || !selectedOption || !correctOption) {
+    res.status(400).json({ error: '缺少诊断所需的题目或作答信息。' });
+    return;
+  }
+
+  const prompt = [
+    `你是一位熟悉中国小学至高中新课标（K12）的资深教研专家。`,
+    `学段：${stageLabel || '未知'}；学科：${subjectLabel || '未知'}；考察知识点：${knowledgeTitle || '核心知识点'}。`,
+    `前置基础知识点参考：${Array.isArray(prerequisiteTitles) && prerequisiteTitles.length > 0 ? prerequisiteTitles.join('、') : '无'}。`,
+    `题目内容：${questionStem}`,
+    `学生误答：${selectedOption}`,
+    `正确答案：${correctOption}`,
+    `请严格返回 JSON 对象，包含 4 个字段：problemType（问题点归类）、errorAnalysis（针对误答的具体错误点拆解，80-150字）、foundationReview（需回溯复习的底层基础知识点及要点，60-120字）、crossSubjectTip（与其他学科的关联启发，50-100字）。`,
+  ].join('\n');
+
+  try {
+    const providers = getDomesticProviders();
+    const domesticOrder: ('doubao' | 'qwen' | 'deepseek' | 'kimi')[] = [
+      provider === 'qwen' || provider === 'deepseek' || provider === 'kimi' ? provider : 'doubao',
+      'doubao',
+      'qwen',
+      'deepseek',
+      'kimi',
+    ];
+    const pickedDomestic = domesticOrder.find((id) => Boolean(providers[id].apiKey));
+
+    if (pickedDomestic && provider !== 'gemini') {
+      const cfg = providers[pickedDomestic];
+      const raw = await callOpenAiCompatibleProvider(
+        cfg,
+        [
+          { role: 'system', content: '只输出合规的 JSON 对象，不要包含额外 markdown 标记。' },
+          { role: 'user', content: prompt },
+        ],
+        { jsonMode: true }
+      );
+      const cleaned = raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+      res.json(JSON.parse(cleaned));
+      return;
+    }
+
+    const ai = createGeminiClient();
+    if (!ai) {
+      res.status(400).json({
+        error: '服务端尚未配置豆包（DOUBAO_API_KEY）、通义千问（QWEN_API_KEY）或 DeepSeek（DEEPSEEK_API_KEY）密钥，当前已使用本地知识图谱完成诊断。',
+      });
+      return;
+    }
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: prompt,
+      config: {
+        systemInstruction: '使用简洁、清晰、循循善诱的中文教学语言，避免空泛套话，直接指出解题突破口与前置知识漏洞。',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            problemType: { type: Type.STRING },
+            errorAnalysis: { type: Type.STRING },
+            foundationReview: { type: Type.STRING },
+            crossSubjectTip: { type: Type.STRING },
+          },
+          required: ['problemType', 'errorAnalysis', 'foundationReview', 'crossSubjectTip'],
+        },
+      },
+    });
+    res.json(JSON.parse((response.text ?? '{}').trim()));
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'AI 诊断服务暂时不可用';
+    res.status(502).json({ error: `AI 诊断请求失败：${message}` });
+  }
+});
+
+app.post('/api/cross-subject-insight', async (req, res) => {
+  const { nodeTitle, stageLabel, subjectLabel, linkedTitles } = req.body ?? {};
+  if (!nodeTitle) {
+    res.status(400).json({ error: '缺少知识点标题。' });
+    return;
+  }
+
+  const prompt = `请以中国K12教学体系视角，解析「${stageLabel} · ${subjectLabel} · ${nodeTitle}」与「${Array.isArray(linkedTitles) ? linkedTitles.join('、') : '相关学科'}」之间的知识迁移规律与命题融合趋势，给出1条具体的高效学习联动建议（150字以内）。`;
+
+  try {
+    const providers = getDomesticProviders();
+    const pickedDomestic = (['doubao', 'qwen', 'deepseek', 'kimi'] as const).find(
+      (id) => Boolean(providers[id].apiKey)
+    );
+    if (pickedDomestic) {
+      const insight = await callOpenAiCompatibleProvider(providers[pickedDomestic], [
+        { role: 'system', content: '保持教研专业性与简洁度，直接输出可落地的学习联动策略。' },
+        { role: 'user', content: prompt },
+      ]);
+      res.json({ insight });
+      return;
+    }
+
+    const ai = createGeminiClient();
+    if (!ai) {
+      res.status(400).json({
+        error: '服务端未配置豆包（DOUBAO_API_KEY）或通义千问/DeepSeek 密钥，请在 Secrets 面板配置后启用 AI 跨学科推演。',
+      });
+      return;
+    }
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: prompt,
+      config: {
+        systemInstruction: '保持教研专业性与简洁度，直接输出可落地的学习联动策略。',
+      },
+    });
+    res.json({ insight: (response.text ?? '').trim() });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : '跨学科推演失败';
+    res.status(502).json({ error: `AI 推演请求失败：${message}` });
+  }
+});
+
+// ================= Per-Node Question Generation (Optional Server AI) =================
+app.post('/api/ai/generate-questions', async (req, res) => {
+  const {
+    provider = 'doubao',
+    nodeTitle,
+    stageLabel,
+    subjectLabel,
+    gradeLabel,
+    formulas,
+    keyDetails,
+    count = 3,
+    typePref = 'mixed',
+    difficulty = '进阶',
+  } = req.body ?? {};
+
+  if (!nodeTitle) {
+    res.status(400).json({ error: '缺少目标知识点名称。' });
+    return;
+  }
+
+  const safeCount = Math.max(1, Math.min(8, Number(count) || 3));
+  const prompt = [
+    `你是中国K12资深教研命题专家，请针对知识点「${stageLabel} · ${gradeLabel} · ${subjectLabel} · ${nodeTitle}」命制 ${safeCount} 道高质量练习题。`,
+    `涉及公式/法则：${Array.isArray(formulas) ? formulas.join('；') : ''}`,
+    `考查细节与易错点：${Array.isArray(keyDetails) ? keyDetails.join('；') : ''}`,
+    `题型要求：${typePref === 'mixed' ? '混合单选(choice)、多选(multi_choice)、填空(fill_blank)、判断(judge)' : typePref}；难度：${difficulty}。`,
+    `必须严格输出 JSON 对象：{ "questions": [ { "type": "choice"|"multi_choice"|"fill_blank"|"judge", "title": "简短标题", "stem": "完整题干", "options": ["选项A","选项B","选项C","选项D"], "correctIndex": 0, "correctIndices": [0,1], "correctJudge": true, "correctAnswers": ["标准答案"], "analysis": "详细解析", "errorPoint": "常见易错点" } ] }。`,
+  ].join('\n');
+
+  try {
+    const providers = getDomesticProviders();
+    const domesticOrder: ('doubao' | 'qwen' | 'deepseek' | 'kimi')[] = [
+      provider === 'qwen' || provider === 'deepseek' || provider === 'kimi' ? provider : 'doubao',
+      'doubao',
+      'qwen',
+      'deepseek',
+      'kimi',
+    ];
+    const pickedDomestic = domesticOrder.find((id) => Boolean(providers[id].apiKey));
+
+    if (pickedDomestic && provider !== 'gemini') {
+      const cfg = providers[pickedDomestic];
+      const raw = await callOpenAiCompatibleProvider(
+        cfg,
+        [
+          { role: 'system', content: '只输出合规的 JSON 对象，不要包含额外 markdown 标记。' },
+          { role: 'user', content: prompt },
+        ],
+        { jsonMode: true }
+      );
+      const cleaned = raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+      res.json(JSON.parse(cleaned));
+      return;
+    }
+
+    const ai = createGeminiClient();
+    if (!ai) {
+      res.status(400).json({
+        error: '服务端未配置豆包/DeepSeek/通义千问 API 密钥。请直接使用左侧「豆包网页版找题（免配置）」选项卡免费出题！',
+      });
+      return;
+    }
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: prompt,
+      config: { responseMimeType: 'application/json' },
+    });
+    res.json(JSON.parse((response.text ?? '{}').trim()));
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : '自动出题失败';
+    res.status(502).json({ error: `AI 出题失败：${message}` });
+  }
+});
+
+async function startServer() {
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR !== 'true',
+      },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Server running on http://localhost:${PORT}`);
+  });
+}
+
+startServer();
