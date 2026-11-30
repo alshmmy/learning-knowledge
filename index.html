@@ -68,14 +68,42 @@
           var isFile = window.location && window.location.protocol === 'file:';
           var hasSrcEntry = !!document.querySelector('script[src*="/src/main.tsx"]');
 
-          // 网络访问（http/https）下首次未挂载：自动带随机参数重载一次，
-          // 绕过浏览器缓存的旧 index.html（旧 HTML 会指向已被删除的旧 bundle，直接 404）
+          // 网络访问（http/https）下首次未挂载：先清掉 Service Worker 与缓存，再带随机参数重载一次。
+          // PWA 会把 index.html 预缓存到 Cache Storage，服务端的 no-store 拦不住它，必须主动清。
           if (!isFile && canAutoRetry()) {
             markAutoRetried();
-            var sep = window.location.search ? '&' : '?';
-            window.location.replace(
-              window.location.pathname + window.location.search + sep + 'nocache=' + Date.now()
-            );
+            var doReload = function () {
+              var sep = window.location.search ? '&' : '?';
+              window.location.replace(
+                window.location.pathname + window.location.search + sep + 'nocache=' + Date.now()
+              );
+            };
+            var cleaned = false;
+            try {
+              if (window.caches && caches.keys) {
+                caches.keys().then(function (keys) {
+                  return Promise.all(
+                    keys.map(function (k) {
+                      return caches.delete(k);
+                    })
+                  );
+                });
+              }
+              if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+                navigator.serviceWorker.getRegistrations().then(function (regs) {
+                  regs.forEach(function (r) {
+                    r.unregister();
+                  });
+                  if (!cleaned) {
+                    cleaned = true;
+                    doReload();
+                  }
+                });
+              }
+            } catch (e) {}
+            setTimeout(function () {
+              if (!cleaned) doReload();
+            }, 800);
             return;
           }
 
