@@ -116,6 +116,9 @@ export default function App() {
 
   // Sync custom uploaded mistakes from backend database (/api/mistakes)
   useEffect(() => {
+    if (typeof window !== 'undefined' && window.location.protocol === 'file:') {
+      return;
+    }
     fetch('/api/mistakes')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {

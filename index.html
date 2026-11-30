@@ -16,16 +16,56 @@
     <meta name="apple-mobile-web-app-title" content="全科错题图谱" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&family=Outfit:wght@500;600;700&display=swap"
-      rel="stylesheet"
-    />
   </head>
   <body class="bg-[#F7F8FA] text-slate-900 antialiased selection:bg-blue-100 selection:text-blue-900">
-    <div id="root"></div>
+    <div id="root">
+      <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:-apple-system,BlinkMacSystemFont,'HarmonyOS Sans SC','PingFang SC','Microsoft YaHei',sans-serif;color:#334155;">
+        <div style="max-width:440px;width:100%;background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;padding:20px;box-shadow:0 4px 20px rgba(15,23,42,0.06);">
+          <div style="font-size:15px;font-weight:600;color:#0f172a;margin-bottom:6px;">正在启动全科知识图谱系统…</div>
+          <div id="k12-boot-hint" style="font-size:13px;line-height:1.6;color:#64748b;">正在初始化本地知识图谱与 10,000 道内置题库，请稍候。</div>
+        </div>
+      </div>
+    </div>
+    <noscript>
+      <div style="max-width:460px;margin:24px auto;padding:16px;background:#fef2f2;border:1px solid #fecaca;border-radius:12px;color:#991b1b;font-size:13px;line-height:1.6;">
+        当前浏览器或文件预览器禁用了 JavaScript，无法运行交互式题库。请使用 Safari（苹果手机）、华为浏览器或 Chrome/Edge 打开。
+      </div>
+    </noscript>
+    <script>
+      (function () {
+        var bootErrors = [];
+        window.addEventListener('error', function (ev) {
+          if (!window.__K12_APP_MOUNTED__ && ev && ev.message) {
+            bootErrors.push(String(ev.message));
+          }
+        });
+        setTimeout(function () {
+          if (window.__K12_APP_MOUNTED__) return;
+          var hint = document.getElementById('k12-boot-hint');
+          if (!hint) return;
+          var isFile = window.location && window.location.protocol === 'file:';
+          var hasSrcEntry = !!document.querySelector('script[src*="/src/main.tsx"]');
+          var msg = '';
+          if (hasSrcEntry && isFile) {
+            msg =
+              '检测到您直接打开了 GitHub 源码根目录的 index.html（未编译入口文件，浏览器无法直接解析 TypeScript）。<br/><br/>' +
+              '<b>解决方法：</b>请改用离线单文件构建产物 <code>dist-offline/index.html</code>，或在项目目录执行 <code>npm install &amp;&amp; npm run dev</code> 启动访问。';
+          } else if (isFile) {
+            msg =
+              '当前使用本地文件（file://）打开时脚本未成功执行，常见原因：<br/>' +
+              '1. 在微信 / QQ / 苹果「文件」App 内置预览中打开时系统拦截了脚本，请点击右上角或分享菜单，选择 <b>在 Safari / 华为浏览器中打开</b>；<br/>' +
+              '2. 如仍空白，请确保打开的是 <code>dist-offline/index.html</code> 单文件版本。';
+          } else {
+            msg =
+              '页面脚本未能正常挂载（可能受网络或内置浏览器限制）。请尝试刷新页面，或切换至 Safari / 华为浏览器 / Chrome 打开。';
+          }
+          if (bootErrors.length > 0) {
+            msg += '<div style="margin-top:10px;padding:8px;background:#f8fafc;border-radius:8px;font-size:12px;color:#b91c1c;">异常信息：' + bootErrors[0] + '</div>';
+          }
+          hint.innerHTML = msg;
+        }, 3500);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

@@ -14,4 +14,9 @@ if (
     .catch(() => {});
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+const rootEl = document.getElementById('root');
+if (rootEl) {
+  createRoot(rootEl).render(<App />);
+  (window as unknown as { __K12_APP_MOUNTED__?: boolean }).__K12_APP_MOUNTED__ =
+    true;
+}

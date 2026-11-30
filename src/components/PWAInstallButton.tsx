@@ -106,13 +106,23 @@ export const PWAInstallButton: React.FC = () => {
                 </ol>
               )}
 
-              <button
-                type="button"
-                onClick={() => setShowGuide(false)}
-                className="w-full rounded-lg bg-blue-700 py-2.5 text-xs font-medium text-white hover:bg-blue-800 transition-colors"
-              >
-                我知道了
-              </button>
+              <div className="flex flex-col gap-2 pt-1">
+                <a
+                  href="/download/k12-offline.html"
+                  download="全科知识图谱-离线单文件版.html"
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 py-2 text-xs font-medium text-blue-800 hover:bg-blue-100 transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  下载独立离线版 (.html，可直接发给好友)
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setShowGuide(false)}
+                  className="w-full rounded-lg bg-blue-700 py-2.5 text-xs font-medium text-white hover:bg-blue-800 transition-colors"
+                >
+                  我知道了
+                </button>
+              </div>
             </div>
           </div>
         )}

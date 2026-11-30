@@ -208,6 +208,18 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
+app.get('/download/k12-offline.html', (_req, res) => {
+  const offlineHtmlPath = path.resolve(__dirname, 'dist-offline', 'index.html');
+  if (!fs.existsSync(offlineHtmlPath)) {
+    res
+      .status(404)
+      .type('text/plain; charset=utf-8')
+      .send('离线单文件版尚未构建，请先运行 npm run build:html。');
+    return;
+  }
+  res.download(offlineHtmlPath, '全科知识图谱-离线单文件版.html');
+});
+
 app.get('/api/ai/providers', (_req, res) => {
   const providers = getDomesticProviders();
   res.json({

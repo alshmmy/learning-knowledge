@@ -2,9 +2,9 @@
 
 @layer base {
   :root {
-    --font-display: 'Outfit', 'Noto Sans SC', system-ui, sans-serif;
-    --font-sans: 'Noto Sans SC', 'Outfit', system-ui, sans-serif;
-    --font-mono: 'IBM Plex Mono', monospace;
+    --font-display: 'HarmonyOS Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', system-ui, -apple-system, sans-serif;
+    --font-sans: 'HarmonyOS Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', system-ui, -apple-system, sans-serif;
+    --font-mono: 'SF Mono', 'JetBrains Mono', 'Menlo', 'Consolas', 'Liberation Mono', monospace;
   }
 
   html {

@@ -101,6 +101,10 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+    if (typeof window !== 'undefined' && window.location.protocol === 'file:') {
+      setMode('web');
+      return;
+    }
     fetch('/api/ai/providers')
       .then((r) => r.json())
       .then((data) => {

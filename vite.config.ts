@@ -28,6 +28,64 @@ export default defineConfig(({ mode }) => {
               },
             },
             viteSingleFile(),
+            {
+              name: 'singlefile-file-protocol-compat',
+              apply: 'build' as const,
+              closeBundle() {
+                const outFile = path.resolve(__dirname, 'dist-offline/index.html');
+                if (!fs.existsSync(outFile)) return;
+                let out = fs.readFileSync(outFile, 'utf-8');
+
+                const iconPath = path.resolve(__dirname, 'public/icon.svg');
+                if (fs.existsSync(iconPath)) {
+                  const svg = fs
+                    .readFileSync(iconPath, 'utf-8')
+                    .replace(/\s+/g, ' ')
+                    .trim();
+                  const dataUri = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+                  out = out.replace(
+                    /<link\s+rel="icon"[^>]*href="\.\/icon\.svg"[^>]*>/i,
+                    `<link rel="icon" type="image/svg+xml" href="${dataUri}" />`
+                  );
+                }
+                out = out.replace(
+                  /<link\s+rel="apple-touch-icon"[^>]*href="\.\/apple-touch-icon\.png"[^>]*>\s*/i,
+                  ''
+                );
+
+                // Extract Vite's inlined module script and convert to classic <script> right before </body>
+                // so file:// protocol in Safari / Huawei Browser / Android WebView executes without CORS module block.
+                const moduleScriptRegex =
+                  /<script\b([^>]*)type="module"([^>]*)>([\s\S]*?)<\/script>/gi;
+                const extractedScripts: string[] = [];
+                out = out.replace(
+                  moduleScriptRegex,
+                  (_match, beforeAttrs: string, afterAttrs: string, code: string) => {
+                    const combinedAttrs = `${beforeAttrs} ${afterAttrs}`;
+                    if (/\bsrc=/.test(combinedAttrs)) {
+                      return _match;
+                    }
+                    extractedScripts.push(code);
+                    return '';
+                  }
+                );
+
+                if (extractedScripts.length > 0) {
+                  const classicTags = extractedScripts
+                    .map((code) => `<script>${code}</script>`)
+                    .join('\n');
+                  const bodyCloseIdx = out.lastIndexOf('</body>');
+                  if (bodyCloseIdx !== -1) {
+                    out =
+                      out.slice(0, bodyCloseIdx) +
+                      classicTags +
+                      '\n  ' +
+                      out.slice(bodyCloseIdx);
+                  }
+                }
+                fs.writeFileSync(outFile, out, 'utf-8');
+              },
+            },
           ]
         : [
             VitePWA({
@@ -74,36 +132,6 @@ export default defineConfig(({ mode }) => {
               workbox: {
                 maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
                 globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-                runtimeCaching: [
-                  {
-                    urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-                    handler: 'CacheFirst',
-                    options: {
-                      cacheName: 'google-fonts-cache',
-                      expiration: {
-                        maxEntries: 10,
-                        maxAgeSeconds: 60 * 60 * 24 * 365,
-                      },
-                      cacheableResponse: {
-                        statuses: [0, 200],
-                      },
-                    },
-                  },
-                  {
-                    urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-                    handler: 'CacheFirst',
-                    options: {
-                      cacheName: 'gstatic-fonts-cache',
-                      expiration: {
-                        maxEntries: 10,
-                        maxAgeSeconds: 60 * 60 * 24 * 365,
-                      },
-                      cacheableResponse: {
-                        statuses: [0, 200],
-                      },
-                    },
-                  },
-                ],
               },
               devOptions: {
                 enabled: true,
@@ -134,6 +162,14 @@ export default defineConfig(({ mode }) => {
       ? {
           outDir: 'dist-offline',
           emptyOutDir: true,
+          assetsInlineLimit: 100_000_000,
+          cssCodeSplit: false,
+          rolldownOptions: {
+            output: {
+              format: 'iife',
+              inlineDynamicImports: true,
+            },
+          },
         }
       : undefined,
     resolve: {
