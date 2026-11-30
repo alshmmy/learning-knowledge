@@ -57,7 +57,7 @@ export const PWAInstallButton: React.FC = () => {
                   安装到桌面 &amp; 下载离线包
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  零配置即可像原生 App 打开，断网也能做 10,000 道内置题
+                  零配置即可像原生 App 打开，断网也能刷内置上教/人教双版题库
                 </p>
               </div>
               <button
@@ -117,15 +117,15 @@ export const PWAInstallButton: React.FC = () => {
             <div className="flex flex-col gap-2 pt-1">
               <a
                 href="/download/k12-offline.zip"
-                download="全科知识图谱-手机电脑离线包.zip"
+                download="学脉通-手机电脑离线包.zip"
                 className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 py-2 text-xs font-medium text-blue-800 hover:bg-blue-100 transition-colors"
               >
                 <FolderArchive className="w-3.5 h-3.5" />
-                下载通用离线压缩包（.zip，约 700KB）
+                下载通用离线压缩包（.zip）
               </a>
               <a
                 href="/download/k12-offline.html"
-                download="全科知识图谱-点我直接打开.html"
+                download="学脉通-点我直接打开.html"
                 className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors"
               >
                 <Download className="w-3.5 h-3.5" />

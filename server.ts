@@ -1,11 +1,18 @@
 import express from 'express';
 import dotenv from 'dotenv';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
+import JSZip from 'jszip';
+import { createWorker } from 'tesseract.js';
 
 dotenv.config();
+
+const execFileAsync = promisify(execFile);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,12 +20,47 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = 3000;
 
-// Allow compressed base64 mistake photos up to 6MB
-app.use(express.json({ limit: '6mb' }));
+// Allow compressed base64 mistake photos & PDF/Word documents up to 14MB
+app.use(express.json({ limit: '14mb' }));
 
 // ================= Server-Side Mistake Database (JSON File Store) =================
 const DATA_DIR = path.resolve(__dirname, 'data');
 const MISTAKES_DB_PATH = path.join(DATA_DIR, 'mistakes-db.json');
+const CUSTOM_QUESTIONS_DB_PATH = path.join(DATA_DIR, 'custom-questions-db.json');
+
+interface StoredCustomQuestion {
+  id: string;
+  type: 'choice' | 'multi_choice' | 'fill_blank' | 'judge';
+  stage: 'primary' | 'junior' | 'senior';
+  gradeLabel: string;
+  subject: string;
+  knowledgeNodeId: string;
+  title: string;
+  stem: string;
+  options?: string[];
+  correctIndex?: number;
+  correctIndices?: number[];
+  correctJudge?: boolean;
+  correctAnswers?: string[];
+  blankPlaceholder?: string;
+  blankUnit?: string;
+  difficulty: '基础' | '进阶' | '压轴';
+  analysis: string;
+  defaultDiagnostic: {
+    problemType: string;
+    errorPoint: string;
+    rootCauseNodeId: string;
+    rootCauseReason: string;
+  };
+  extensionQuestionIds: string[];
+  source: 'doubao' | 'custom';
+  createdAt: string;
+  edition?: 'shanghai' | 'renjiao' | 'general';
+  district?: string;
+  examYear?: string;
+  examType?: string;
+  photoDataUrl?: string;
+}
 
 interface StoredMistakeRecord {
   id: string;
@@ -79,6 +121,235 @@ function writeMistakesDb(records: StoredMistakeRecord[]) {
 function isSafeImageDataUrl(val: unknown): val is string {
   if (typeof val !== 'string') return false;
   return /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(val) && val.length <= 5_500_000;
+}
+
+function readCustomQuestionsDb(): StoredCustomQuestion[] {
+  ensureDataDir();
+  if (!fs.existsSync(CUSTOM_QUESTIONS_DB_PATH)) {
+    return [];
+  }
+  try {
+    const raw = fs.readFileSync(CUSTOM_QUESTIONS_DB_PATH, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeCustomQuestionsDb(records: StoredCustomQuestion[]) {
+  ensureDataDir();
+  fs.writeFileSync(CUSTOM_QUESTIONS_DB_PATH, JSON.stringify(records, null, 2), 'utf-8');
+}
+
+const VALID_SUBJECTS = new Set([
+  'math',
+  'chinese',
+  'english',
+  'physics',
+  'chemistry',
+  'biology',
+  'history',
+  'geography',
+  'politics',
+  'science',
+]);
+
+function sanitizeCustomQuestionPayload(
+  raw: Record<string, unknown>
+): { ok: true; record: StoredCustomQuestion } | { ok: false; error: string } {
+  const stem = typeof raw.stem === 'string' ? raw.stem.trim().slice(0, 3000) : '';
+  if (!stem) {
+    return { ok: false, error: '题目题干不能为空。' };
+  }
+
+  const qType: StoredCustomQuestion['type'] =
+    raw.type === 'choice' ||
+    raw.type === 'multi_choice' ||
+    raw.type === 'fill_blank' ||
+    raw.type === 'judge'
+      ? raw.type
+      : 'choice';
+
+  const stage: StoredCustomQuestion['stage'] =
+    raw.stage === 'primary' || raw.stage === 'junior' || raw.stage === 'senior'
+      ? raw.stage
+      : 'junior';
+
+  const subject =
+    typeof raw.subject === 'string' && VALID_SUBJECTS.has(raw.subject.trim())
+      ? raw.subject.trim()
+      : 'math';
+
+  const knowledgeNodeId =
+    typeof raw.knowledgeNodeId === 'string' &&
+    /^[a-z0-9_]{3,64}$/i.test(raw.knowledgeNodeId.trim())
+      ? raw.knowledgeNodeId.trim()
+      : 'jun_math_eq';
+
+  const gradeLabel =
+    typeof raw.gradeLabel === 'string' && raw.gradeLabel.trim()
+      ? raw.gradeLabel.trim().slice(0, 24)
+      : '通用年级';
+
+  const title =
+    typeof raw.title === 'string' && raw.title.trim()
+      ? raw.title.trim().slice(0, 140)
+      : '家长拍照录入题目';
+
+  const difficulty: StoredCustomQuestion['difficulty'] =
+    raw.difficulty === '基础' || raw.difficulty === '进阶' || raw.difficulty === '压轴'
+      ? raw.difficulty
+      : '进阶';
+
+  const analysis =
+    typeof raw.analysis === 'string' && raw.analysis.trim()
+      ? raw.analysis.trim().slice(0, 2000)
+      : '请结合题目条件与关联知识点公式逐步推导验证。';
+
+  let safePhotoDataUrl: string | undefined;
+  if (raw.photoDataUrl !== undefined && raw.photoDataUrl !== '') {
+    if (!isSafeImageDataUrl(raw.photoDataUrl)) {
+      return {
+        ok: false,
+        error: '原题照片格式不支持或超过 5MB 限制（仅允许 JPG/PNG/WebP）。',
+      };
+    }
+    safePhotoDataUrl = raw.photoDataUrl;
+  }
+
+  const options =
+    Array.isArray(raw.options) && (qType === 'choice' || qType === 'multi_choice')
+      ? raw.options
+          .filter((o): o is string => typeof o === 'string')
+          .map((o) => o.trim().slice(0, 400))
+          .filter(Boolean)
+          .slice(0, 5)
+      : undefined;
+
+  if ((qType === 'choice' || qType === 'multi_choice') && (!options || options.length < 2)) {
+    return { ok: false, error: '选择题至少需要提供 2 个有效选项。' };
+  }
+
+  const correctIndex =
+    qType === 'choice' && options
+      ? Math.max(0, Math.min(options.length - 1, Number(raw.correctIndex) || 0))
+      : undefined;
+
+  const correctIndices =
+    qType === 'multi_choice' && options && Array.isArray(raw.correctIndices)
+      ? Array.from(
+          new Set(
+            raw.correctIndices
+              .map((n) => Number(n))
+              .filter((n) => Number.isInteger(n) && n >= 0 && n < options.length)
+          )
+        ).sort((a, b) => a - b)
+      : undefined;
+
+  const correctJudge =
+    qType === 'judge'
+      ? typeof raw.correctJudge === 'boolean'
+        ? raw.correctJudge
+        : true
+      : undefined;
+
+  const correctAnswers =
+    qType === 'fill_blank'
+      ? (Array.isArray(raw.correctAnswers) ? raw.correctAnswers : [raw.correctAnswers])
+          .filter((v): v is string => typeof v === 'string')
+          .map((v) => v.trim().slice(0, 300))
+          .filter(Boolean)
+          .slice(0, 6)
+      : undefined;
+
+  if (qType === 'fill_blank' && (!correctAnswers || correctAnswers.length === 0)) {
+    return { ok: false, error: '填空题必须至少填写一个参考答案。' };
+  }
+
+  const rawDiag =
+    raw.defaultDiagnostic && typeof raw.defaultDiagnostic === 'object'
+      ? (raw.defaultDiagnostic as Record<string, unknown>)
+      : {};
+
+  const safeId =
+    typeof raw.id === 'string' && /^[A-Za-z0-9_-]{4,80}$/.test(raw.id.trim())
+      ? raw.id.trim()
+      : `q_scan_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+  const edition =
+    raw.edition === 'shanghai' || raw.edition === 'renjiao' || raw.edition === 'general'
+      ? raw.edition
+      : undefined;
+  const district =
+    typeof raw.district === 'string' && raw.district.trim()
+      ? raw.district.trim().slice(0, 24)
+      : undefined;
+  const examYear =
+    typeof raw.examYear === 'string' && raw.examYear.trim()
+      ? raw.examYear.trim().slice(0, 12)
+      : undefined;
+  const examType =
+    typeof raw.examType === 'string' && raw.examType.trim()
+      ? raw.examType.trim().slice(0, 24)
+      : undefined;
+
+  return {
+    ok: true,
+    record: {
+      id: safeId,
+      type: qType,
+      stage,
+      gradeLabel,
+      subject,
+      knowledgeNodeId,
+      title,
+      stem,
+      options,
+      correctIndex,
+      correctIndices,
+      correctJudge,
+      correctAnswers,
+      blankPlaceholder:
+        typeof raw.blankPlaceholder === 'string'
+          ? raw.blankPlaceholder.trim().slice(0, 80)
+          : undefined,
+      blankUnit:
+        typeof raw.blankUnit === 'string' ? raw.blankUnit.trim().slice(0, 24) : undefined,
+      difficulty,
+      analysis,
+      defaultDiagnostic: {
+        problemType:
+          typeof rawDiag.problemType === 'string' && rawDiag.problemType.trim()
+            ? rawDiag.problemType.trim().slice(0, 80)
+            : '拍照录入题目错因分析',
+        errorPoint:
+          typeof rawDiag.errorPoint === 'string' && rawDiag.errorPoint.trim()
+            ? rawDiag.errorPoint.trim().slice(0, 500)
+            : '请核对关键步骤与公式适用前提。',
+        rootCauseNodeId:
+          typeof rawDiag.rootCauseNodeId === 'string' &&
+          /^[a-z0-9_]{3,64}$/i.test(rawDiag.rootCauseNodeId.trim())
+            ? rawDiag.rootCauseNodeId.trim()
+            : knowledgeNodeId,
+        rootCauseReason:
+          typeof rawDiag.rootCauseReason === 'string' && rawDiag.rootCauseReason.trim()
+            ? rawDiag.rootCauseReason.trim().slice(0, 400)
+            : '建议结合对应知识点图谱巩固前置基础。',
+      },
+      extensionQuestionIds: [],
+      source: raw.source === 'doubao' ? 'doubao' : 'custom',
+      createdAt:
+        typeof raw.createdAt === 'string' && raw.createdAt.trim()
+          ? raw.createdAt.trim().slice(0, 32)
+          : new Date().toISOString().slice(0, 16).replace('T', ' '),
+      edition,
+      district,
+      examYear,
+      examType,
+      photoDataUrl: safePhotoDataUrl,
+    },
+  };
 }
 
 // ================= Domestic Chinese AI & Gemini Gateway =================
@@ -208,6 +479,46 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
+// ================= Local Offline OCR Engine (Tesseract + Ghostscript) =================
+const TESSDATA_DIR = path.join(DATA_DIR, 'tessdata');
+let ocrWorkerPromise: Promise<Awaited<ReturnType<typeof createWorker>>> | null = null;
+let ocrQueue: Promise<unknown> = Promise.resolve();
+
+async function getOcrWorker() {
+  if (!ocrWorkerPromise) {
+    const hasLocalTrainedData = fs.existsSync(
+      path.join(TESSDATA_DIR, 'chi_sim.traineddata.gz')
+    );
+    ocrWorkerPromise = createWorker('chi_sim', 1, {
+      ...(hasLocalTrainedData ? { langPath: TESSDATA_DIR, gzip: true } : {}),
+      cachePath: path.join(os.tmpdir(), 'xuematong-tesscache'),
+    });
+  }
+  return ocrWorkerPromise;
+}
+
+function cleanOcrExamText(raw: string): string {
+  return raw
+    .replace(/\r\n/g, '\n')
+    .replace(/([\u4e00-\u9fff])\s+([\u4e00-\u9fff])/g, '$1$2')
+    .replace(/([\u4e00-\u9fff])\s+([\u4e00-\u9fff])/g, '$1$2')
+    .replace(/(?:^|\n)\s*([A-D])\s*[．.、。]\s*/gm, '\n$1. ')
+    .replace(/[ \t]+([A-D])\s*[．.、]\s*/g, '  $1. ')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+async function recognizeImageBufferWithTesseract(buf: Buffer): Promise<string> {
+  const run = ocrQueue.then(async () => {
+    const worker = await getOcrWorker();
+    const result = await worker.recognize(buf);
+    return cleanOcrExamText(result?.data?.text ?? '');
+  });
+  ocrQueue = run.catch(() => {});
+  return run;
+}
+
 app.get('/download/k12-offline.html', (_req, res) => {
   const offlineHtmlPath = path.resolve(__dirname, 'dist-offline', 'index.html');
   if (!fs.existsSync(offlineHtmlPath)) {
@@ -217,7 +528,7 @@ app.get('/download/k12-offline.html', (_req, res) => {
       .send('离线单文件版尚未构建，请先运行 npm run build:html。');
     return;
   }
-  res.download(offlineHtmlPath, '全科知识图谱-点我直接打开.html');
+  res.download(offlineHtmlPath, '学脉通-点我直接打开.html');
 });
 
 app.get('/download/k12-offline.zip', (_req, res) => {
@@ -229,7 +540,7 @@ app.get('/download/k12-offline.zip', (_req, res) => {
       .send('离线压缩包尚未构建，请先运行 npm run build:html。');
     return;
   }
-  res.download(offlineZipPath, '全科知识图谱-手机电脑离线包.zip');
+  res.download(offlineZipPath, '学脉通-手机电脑离线包.zip');
 });
 
 app.get('/offline', (req, res) => {
@@ -247,7 +558,7 @@ app.get('/offline', (req, res) => {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>下载离线包 / 安装到桌面 · 全科知识图谱</title>
+  <title>下载离线包 / 安装到桌面 · 学脉通</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -305,8 +616,8 @@ app.get('/offline', (req, res) => {
 </head>
 <body>
   <div class="card">
-    <h1>全科知识图谱 · 10,000题离线包</h1>
-    <p class="sub">内置小学到高中全学科 61 个知识点与 10,000 道题目，零配置、免安装环境，华为/苹果/电脑均可用。</p>
+    <h1>学脉通 · 102知识点 50,800题离线包（含上教版 / 人教版）</h1>
+    <p class="sub">内置小学到高中全学科 102 个知识点与 50,800 道分级题目（含上教版与人教版双教材题库），支持自动拍照识题与 Word/PDF 批量导入、零配置使用。</p>
     ${
       isWeChatOrQQ
         ? `<div class="warn"><b>当前正在微信/QQ内打开：</b>微信内置窗口会限制直接下载或保存桌面图标。请点击右上角 <b>···</b>，选择 <b>在默认浏览器打开（Safari / 华为浏览器）</b> 后再操作！</div>`
@@ -315,12 +626,12 @@ app.get('/offline', (req, res) => {
     <a class="btn btn-primary" href="/">1. 直接进入应用（可添加到手机桌面离线用）</a>
     ${
       offlineZipExists
-        ? `<a class="btn btn-secondary" href="/download/k12-offline.zip" download="全科知识图谱-手机电脑离线包.zip">2. 下载离线压缩包（.zip，约 700KB）</a>`
+        ? `<a class="btn btn-secondary" href="/download/k12-offline.zip" download="学脉通-手机电脑离线包.zip">2. 下载离线压缩包（.zip）</a>`
         : ''
     }
     ${
       offlineHtmlExists
-        ? `<a class="btn btn-ghost" href="/download/k12-offline.html" download="全科知识图谱-点我直接打开.html">3. 下载单文件版（.html，免解压直接用）</a>`
+        ? `<a class="btn btn-ghost" href="/download/k12-offline.html" download="学脉通-点我直接打开.html">3. 下载单文件版（.html，免解压直接用）</a>`
         : ''
     }
     <div class="guide">
@@ -487,6 +798,357 @@ app.delete('/api/mistakes/:id', (req, res) => {
   res.json({ ok: true });
 });
 
+// ================= Parent Scanned / Custom Question Bank CRUD =================
+app.get('/api/custom-questions', (_req, res) => {
+  const questions = readCustomQuestionsDb();
+  res.json({ questions });
+});
+
+app.post('/api/custom-questions', (req, res) => {
+  const body = req.body ?? {};
+  const rawList: unknown[] = Array.isArray(body.questions)
+    ? body.questions.slice(0, 200)
+    : [body];
+
+  const existing = readCustomQuestionsDb();
+  const existingMap = new Map(existing.map((q) => [q.id, q]));
+  const saved: StoredCustomQuestion[] = [];
+
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const validated = sanitizeCustomQuestionPayload(item as Record<string, unknown>);
+    if (!validated.ok) {
+      res.status(400).json({ error: validated.error });
+      return;
+    }
+    existingMap.set(validated.record.id, validated.record);
+    saved.push(validated.record);
+  }
+
+  if (saved.length === 0) {
+    res.status(400).json({ error: '请提供至少一道有效题目。' });
+    return;
+  }
+
+  const merged = Array.from(existingMap.values()).sort((a, b) =>
+    (b.createdAt || '').localeCompare(a.createdAt || '')
+  );
+  writeCustomQuestionsDb(merged);
+  res.status(201).json({ questions: saved, total: merged.length });
+});
+
+app.delete('/api/custom-questions/:id', (req, res) => {
+  const { id } = req.params;
+  if (!/^[A-Za-z0-9_-]{3,80}$/.test(id)) {
+    res.status(400).json({ error: '无效的题目编号。' });
+    return;
+  }
+  const existing = readCustomQuestionsDb();
+  const next = existing.filter((q) => q.id !== id);
+  if (next.length === existing.length) {
+    res.status(404).json({ error: '未找到对应的自定义题目。' });
+    return;
+  }
+  writeCustomQuestionsDb(next);
+  res.json({ ok: true });
+});
+
+// ================= Batch Word (.docx) / PDF Document Text & Question Extraction =================
+app.post('/api/parse-document', async (req, res) => {
+  const { fileName = '', fileBase64 = '', availableNodes, editionHint = 'shanghai' } = req.body ?? {};
+  if (typeof fileName !== 'string' || typeof fileBase64 !== 'string' || !fileBase64) {
+    res.status(400).json({ error: '请上传有效的 PDF / Word(.docx) / TXT 题库文件。' });
+    return;
+  }
+
+  const ext = path.extname(fileName).toLowerCase();
+  if (!['.pdf', '.docx', '.txt', '.md'].includes(ext)) {
+    res.status(400).json({ error: '仅支持 .pdf、.docx、.txt、.md 格式文件（旧版 .doc 请另存为 .docx 或 PDF）。' });
+    return;
+  }
+
+  const rawBase64 = fileBase64.includes(',') ? fileBase64.split(',')[1] : fileBase64;
+  if (!/^[A-Za-z0-9+/=\s]+$/.test(rawBase64)) {
+    res.status(400).json({ error: '文件内容编码无效。' });
+    return;
+  }
+
+  const buf = Buffer.from(rawBase64, 'base64');
+  if (buf.byteLength === 0 || buf.byteLength > 10 * 1024 * 1024) {
+    res.status(400).json({ error: '文件大小不能超过 10MB。' });
+    return;
+  }
+
+  try {
+    if (ext === '.txt' || ext === '.md') {
+      res.json({ text: buf.toString('utf-8'), isScannedPdf: false, pageCount: 1 });
+      return;
+    }
+
+    if (ext === '.docx') {
+      const zip = await JSZip.loadAsync(buf);
+      const docXml = zip.file('word/document.xml');
+      if (!docXml) {
+        res.status(400).json({ error: '未在 .docx 文件中找到正文内容。' });
+        return;
+      }
+      const xml = await docXml.async('string');
+      const text = xml
+        .replace(/<\/w:p>/gi, '\n')
+        .replace(/<\/w:tc>/gi, '  ')
+        .replace(/<[^>]+>/g, '')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&amp;/g, '&')
+        .replace(/&quot;/g, '"')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+      res.json({ text, isScannedPdf: false, pageCount: 1 });
+      return;
+    }
+
+    // .pdf extraction using pdfjs-dist legacy build
+    const pdfjsLib = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const loadingTask = pdfjsLib.getDocument({
+      data: new Uint8Array(buf),
+      useSystemFonts: true,
+      disableFontFace: true,
+    });
+    const pdfDoc = await loadingTask.promise;
+    const maxPages = Math.min(pdfDoc.numPages, 30);
+    const pageTexts: string[] = [];
+
+    for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
+      const page = await pdfDoc.getPage(pageNum);
+      const content = await page.getTextContent();
+      const strings: string[] = [];
+      let lastY: number | null = null;
+      for (const item of content.items as Array<{ str?: string; transform?: number[] }>) {
+        if (!item.str) continue;
+        const y = Array.isArray(item.transform) ? item.transform[5] : null;
+        if (lastY !== null && y !== null && Math.abs(y - lastY) > 4) {
+          strings.push('\n');
+        }
+        strings.push(item.str);
+        lastY = y;
+      }
+      pageTexts.push(strings.join(' ').replace(/[ ]+\n/g, '\n'));
+    }
+
+    const combinedText = pageTexts.join('\n').trim();
+    const nonSpaceLen = combinedText.replace(/\s+/g, '').length;
+
+    if (nonSpaceLen >= 40) {
+      res.json({
+        text: combinedText,
+        isScannedPdf: false,
+        pageCount: pdfDoc.numPages,
+      });
+      return;
+    }
+
+    // Scanned image PDF: try Gemini native PDF OCR if configured
+    const safeEdition =
+      editionHint === 'renjiao'
+        ? 'renjiao'
+        : editionHint === 'general'
+        ? 'general'
+        : 'shanghai';
+    const ai = createGeminiClient();
+    if (ai) {
+      const nodeHints = Array.isArray(availableNodes)
+        ? availableNodes
+            .slice(0, 65)
+            .map((n: { id?: string; title?: string }) => `${String(n.id || '')}:${String(n.title || '')}`)
+            .join('; ')
+        : '';
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: {
+          parts: [
+            { inlineData: { mimeType: 'application/pdf', data: rawBase64 } },
+            {
+              text: `请把这份扫描版试卷 PDF 中的所有题目批量识别为 JSON：{ "questions": [ { "type": "choice"|"multi_choice"|"fill_blank"|"judge", "title": "...", "stem": "...", "options": ["..."], "correctIndex": 0, "correctIndices": [0,1], "correctJudge": true, "correctAnswers": ["..."], "knowledgeNodeId": "从列表选", "difficulty": "基础"|"进阶"|"压轴", "edition": "${safeEdition}", "analysis": "...", "errorPoint": "..." } ] }。可选节点：${nodeHints}`,
+            },
+          ],
+        },
+        config: { responseMimeType: 'application/json' },
+      });
+      const parsed = JSON.parse((response.text ?? '{}').trim());
+      res.json({
+        text: '',
+        questions: Array.isArray(parsed.questions) ? parsed.questions : [],
+        isScannedPdf: true,
+        ocrUsed: true,
+        engineUsed: 'gemini',
+        pageCount: pdfDoc.numPages,
+      });
+      return;
+    }
+
+    // Local zero-config scanned PDF OCR fallback using Ghostscript + Tesseract
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xuematong-pdf-'));
+    try {
+      const pdfFilePath = path.join(tmpDir, 'input.pdf');
+      fs.writeFileSync(pdfFilePath, buf);
+      await execFileAsync(
+        '/usr/bin/gs',
+        [
+          '-dNOPAUSE',
+          '-dBATCH',
+          '-sDEVICE=png16m',
+          '-r200',
+          '-dFirstPage=1',
+          '-dLastPage=6',
+          `-sOutputFile=${path.join(tmpDir, 'page-%02d.png')}`,
+          pdfFilePath,
+        ],
+        { timeout: 35000 }
+      );
+      const renderedPages = fs
+        .readdirSync(tmpDir)
+        .filter((f) => /^page-\d+\.png$/i.test(f))
+        .sort();
+
+      const ocrPageTexts: string[] = [];
+      for (const pageFile of renderedPages) {
+        const pageBuf = fs.readFileSync(path.join(tmpDir, pageFile));
+        const pageTxt = await recognizeImageBufferWithTesseract(pageBuf);
+        if (pageTxt) ocrPageTexts.push(pageTxt);
+      }
+
+      const ocrCombined = ocrPageTexts.join('\n\n').trim();
+      res.json({
+        text: ocrCombined,
+        isScannedPdf: true,
+        ocrUsed: true,
+        engineUsed: 'local-ocr',
+        pageCount: pdfDoc.numPages,
+      });
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : '文档解析失败';
+    res.status(400).json({ error: `文档解析失败：${msg}` });
+  }
+});
+
+// ================= Paper Photo OCR -> Batch Interactive Electronic Questions =================
+app.post('/api/ai/ocr-question', async (req, res) => {
+  const {
+    imageBase64,
+    imagesBase64,
+    provider = 'doubao',
+    availableNodes,
+    editionHint = 'shanghai',
+  } = req.body ?? {};
+
+  const imageList: string[] = Array.isArray(imagesBase64)
+    ? imagesBase64.filter((img): img is string => isSafeImageDataUrl(img)).slice(0, 6)
+    : isSafeImageDataUrl(imageBase64)
+    ? [imageBase64]
+    : [];
+
+  if (imageList.length === 0) {
+    res.status(400).json({ error: '请上传有效的 JPG/PNG/WebP 试卷或作业照片（每张 5MB 以内）。' });
+    return;
+  }
+
+  const safeEdition =
+    editionHint === 'renjiao'
+      ? 'renjiao'
+      : editionHint === 'general'
+      ? 'general'
+      : 'shanghai';
+  const providers = getDomesticProviders();
+  const nodeHints = Array.isArray(availableNodes)
+    ? availableNodes
+        .slice(0, 65)
+        .map((n: { id?: string; title?: string; subject?: string }) =>
+          `${String(n.id || '')}:${String(n.title || '')}`
+        )
+        .join('; ')
+    : '';
+
+  const systemPrompt = `你是精通上海沪教版/上教版、人教版及全国K12教研的纸质试卷批量电子化专家。请把用户拍摄的全部试卷照片中的每一道题目批量识别并转化为可在软件中作答与自动批改的结构化 JSON（所有照片里的全部题目合并放入 questions 数组）。
+必须严格输出 JSON 对象：{ "questions": [ { "type": "choice"|"multi_choice"|"fill_blank"|"judge", "title": "简短标题（含考点）", "stem": "完整清晰题干（含数学符号如 x²、√、π、∠ 等，去掉冗余选项字母）", "options": ["选项A内容","选项B内容","选项C内容","选项D内容"], "correctIndex": 0, "correctIndices": [0,1], "correctJudge": true, "correctAnswers": ["填空标准答案"], "stage": "primary"|"junior"|"senior", "gradeLabel": "如七年级/九年级/高一", "subject": "math|chinese|english|physics|chemistry|biology|history|geography|politics|science", "knowledgeNodeId": "从列表中选最匹配ID", "difficulty": "基础"|"进阶"|"压轴", "edition": "${safeEdition}", "district": "若图片可见上海某区名如徐汇区/浦东新区等则填入，否则留空", "examYear": "若可见年份如2025则填入", "examType": "若可见一模/二模/期末/期中则填入", "analysis": "详细分步解题解析", "errorPoint": "常见易错点提示", "rootCauseReason": "考察前置底层知识点说明" } ] }。
+可选知识点ID列表：${nodeHints}`;
+
+  try {
+    const geminiAi = createGeminiClient();
+    const useGemini =
+      provider !== 'local' &&
+      ((provider === 'gemini' && Boolean(geminiAi)) ||
+        (!providers.doubao.apiKey && !providers.qwen.apiKey && Boolean(geminiAi)));
+
+    if (useGemini && geminiAi) {
+      const imageParts = imageList.map((dataUrl) => ({
+        inlineData: {
+          mimeType: dataUrl.split(';')[0].replace('data:', ''),
+          data: dataUrl.split(',')[1],
+        },
+      }));
+      const response = await geminiAi.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: {
+          parts: [...imageParts, { text: systemPrompt }],
+        },
+        config: { responseMimeType: 'application/json' },
+      });
+      const parsed = JSON.parse((response.text ?? '{}').trim());
+      res.json({ ...parsed, engineUsed: 'gemini', pageCount: imageList.length });
+      return;
+    }
+
+    const cfg =
+      provider === 'qwen' && providers.qwen.apiKey
+        ? providers.qwen
+        : providers.doubao.apiKey
+        ? providers.doubao
+        : providers.qwen;
+
+    if (provider !== 'local' && cfg.apiKey) {
+      const raw = await callOpenAiCompatibleProvider(
+        cfg,
+        [
+          { role: 'system', content: systemPrompt },
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: `请把这 ${imageList.length} 张纸质试卷照片中的全部题目批量识别为电子练习题 JSON（只返回 JSON）：` },
+              ...imageList.map((url) => ({ type: 'image_url', image_url: { url } })),
+            ],
+          },
+        ],
+        { useVision: true, jsonMode: true }
+      );
+      const cleaned = raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+      const parsed = JSON.parse(cleaned);
+      res.json({ ...parsed, engineUsed: cfg.id, pageCount: imageList.length });
+      return;
+    }
+
+    // Zero-config built-in Tesseract OCR engine (always returns HTTP 200 without user setup)
+    const extractedPages: string[] = [];
+    for (const dataUrl of imageList) {
+      const base64Part = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+      const imgBuf = Buffer.from(base64Part, 'base64');
+      const txt = await recognizeImageBufferWithTesseract(imgBuf);
+      if (txt) extractedPages.push(txt);
+    }
+
+    res.json({
+      text: extractedPages.join('\n\n').trim(),
+      engineUsed: 'local-ocr',
+      pageCount: imageList.length,
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : '识图转换失败';
+    res.status(400).json({ error: msg });
+  }
+});
+
 // ================= Domestic AI Photo OCR + Mistake Extraction =================
 app.post('/api/ai/ocr-mistake', async (req, res) => {
   const { imageBase64, provider = 'doubao', availableNodes } = req.body ?? {};
@@ -558,7 +1220,7 @@ app.post('/api/ai/chat', async (req, res) => {
   }
 
   const systemContent = [
-    '你是“脉络学研”中国K12全学科智能答疑助教，熟悉小学至高中新课标、知识图谱纵向衔接与跨学科关联。',
+    '你是“学脉通”中国K12全学科智能答疑助教，熟悉上教版与人教版教材体系、小学至高中新课标、知识图谱纵向衔接与跨学科关联。',
     '回答风格：直接指出思维卡点，用清晰的步骤拆解问题，并主动点明题目涉及的前置基础知识点与避坑提醒。',
     context
       ? `【当前讨论题目上下文】\n学段学科：${context.stageLabel || ''} · ${context.subjectLabel || ''}\n题目：${context.stem || ''}\n学生错解：${context.userAnswer || ''}\n标准答案：${context.correctAnswer || ''}\n问题点：${context.errorType || ''}\n关联基础节点：${context.foundationTitle || ''}`

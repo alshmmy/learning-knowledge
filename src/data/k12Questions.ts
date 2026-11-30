@@ -7,6 +7,9 @@ import { EXTRA_STEM_QUESTIONS } from './k12ExtraQuestionsStem';
 import { EXTRA_HUMANITIES_QUESTIONS } from './k12ExtraQuestionsHumanities';
 import { generateProceduralStemQuestions } from './k12ProceduralStem';
 import { generateProceduralHumanitiesQuestions } from './k12ProceduralHumanities';
+import { generateShanghaiEditionQuestions } from './k12ShanghaiBank';
+import { generateRenjiaoEditionQuestions } from './k12RenjiaoBank';
+import { generateGradedReinforcementQuestions } from './k12GradedReinforcementBank';
 
 export const QUESTIONS: Question[] = [
   // ================= 小学题目 =================
@@ -1349,6 +1352,9 @@ export const QUESTIONS: Question[] = [
   ...EXTRA_HUMANITIES_QUESTIONS,
   ...generateProceduralStemQuestions(),
   ...generateProceduralHumanitiesQuestions(),
+  ...generateShanghaiEditionQuestions(),
+  ...generateRenjiaoEditionQuestions(),
+  ...generateGradedReinforcementQuestions(),
 ];
 
 export const QUESTION_MAP = Object.fromEntries(

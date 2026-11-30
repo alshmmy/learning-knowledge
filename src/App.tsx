@@ -3,6 +3,7 @@ import {
   INITIAL_DAILY_PROGRESS,
   INITIAL_MISTAKES,
   KNOWLEDGE_NODES,
+  NODE_MAP,
   QUESTION_MAP,
 } from './data/k12Curriculum';
 import {
@@ -13,7 +14,10 @@ import {
   KnowledgeNode,
   MistakeRecord,
   Question,
+  StageId,
   StudentAnswerValue,
+  SubjectId,
+  TextbookEdition,
 } from './types/curriculum';
 import {
   evaluateQuestionAnswer,
@@ -25,13 +29,16 @@ import {
   saveLocalQuestions,
 } from './utils/localQuestionDb';
 import { TopBar } from './components/TopBar';
+import { HomeOverviewView } from './components/HomeOverviewView';
 import { KnowledgeGraphView } from './components/KnowledgeGraphView';
+import { AdaptiveDiagnosisView } from './components/AdaptiveDiagnosisView';
 import { PracticeLabView } from './components/PracticeLabView';
 import { MistakeExamView } from './components/MistakeExamView';
 import { ProgressReportView } from './components/ProgressReportView';
 import { ArchitectureBlueprintView } from './components/ArchitectureBlueprintView';
 import { AiTutorContext, AiTutorDrawer } from './components/AiTutorDrawer';
 import { DoubaoQuestionModal } from './components/DoubaoQuestionModal';
+import { PhotoQuestionScannerModal } from './components/PhotoQuestionScannerModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 
 const STORAGE_KEY = 'k12_knowledge_mistake_state_v2';
@@ -91,9 +98,16 @@ function loadInitialState(): PersistedState {
 
 export default function App() {
   const [state, setState] = useState<PersistedState>(() => loadInitialState());
-  const [activeTab, setActiveTab] = useState<AppTab>('graph');
+  const [activeTab, setActiveTab] = useState<AppTab>('home');
   const [selectedGraphNodeId, setSelectedGraphNodeId] =
-    useState<string>('sen_phy_force');
+    useState<string>('sen_math_deriv');
+  const [diagnosisTargetNodeId, setDiagnosisTargetNodeId] = useState<string | null>(
+    null
+  );
+  const [diagnosisStageScope, setDiagnosisStageScope] = useState<{
+    subject: SubjectId | 'all';
+    stage: StageId;
+  } | null>(null);
   const [practiceNodeFilter, setPracticeNodeFilter] = useState<string | null>(null);
   const [practiceQuestionId, setPracticeQuestionId] = useState<string | null>(null);
   const [autoStartExamGenerator, setAutoStartExamGenerator] =
@@ -104,14 +118,64 @@ export default function App() {
 
   const [localQuestions, setLocalQuestions] = useState<Question[]>([]);
   const [questionGenNode, setQuestionGenNode] = useState<KnowledgeNode | null>(null);
+  const [scannerOpen, setScannerOpen] = useState<boolean>(false);
+  const [scannerInitialNode, setScannerInitialNode] = useState<KnowledgeNode | null>(null);
+  const [textbookEdition, setTextbookEdition] = useState<TextbookEdition>(() => {
+    try {
+      const saved = localStorage.getItem('k12_textbook_edition_v1');
+      return saved === 'renjiao' ? 'renjiao' : 'shanghai';
+    } catch {
+      return 'shanghai';
+    }
+  });
 
-  // Load device-local IndexedDB question bank on startup
   useEffect(() => {
+    try {
+      localStorage.setItem('k12_textbook_edition_v1', textbookEdition);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [textbookEdition]);
+
+  // Support hash deep-links like #sen_math_deriv (cn-math-taxonomy style)
+  useEffect(() => {
+    const applyHash = () => {
+      const hashId = window.location.hash.replace(/^#/, '').trim();
+      if (hashId && NODE_MAP[hashId]) {
+        setSelectedGraphNodeId(hashId);
+        setActiveTab('graph');
+      }
+    };
+    applyHash();
+    window.addEventListener('hashchange', applyHash);
+    return () => window.removeEventListener('hashchange', applyHash);
+  }, []);
+
+  // Load device-local IndexedDB question bank and merge server custom questions
+  useEffect(() => {
+    let active = true;
     loadLocalQuestions()
       .then((qs) => {
-        if (qs.length > 0) setLocalQuestions(qs);
+        if (active && qs.length > 0) setLocalQuestions(qs);
       })
       .catch(() => {});
+
+    if (typeof window !== 'undefined' && window.location.protocol !== 'file:') {
+      fetch('/api/custom-questions')
+        .then((res) => (res.ok ? res.json() : null))
+        .then(async (data) => {
+          if (!active || !data || !Array.isArray(data.questions) || data.questions.length === 0) {
+            return;
+          }
+          const merged = await saveLocalQuestions(data.questions as Question[]);
+          if (active) setLocalQuestions(merged);
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Sync custom uploaded mistakes from backend database (/api/mistakes)
@@ -239,6 +303,10 @@ export default function App() {
               existingIdx >= 0 ? nextMistakes[existingIdx].retryCount + 1 : 1,
             consecutiveCorrect: 0,
             status: 'unmastered',
+            photoDataUrl:
+              existingIdx >= 0 && nextMistakes[existingIdx].photoDataUrl
+                ? nextMistakes[existingIdx].photoDataUrl
+                : question.photoDataUrl,
             customQuestion:
               existingIdx >= 0 && nextMistakes[existingIdx].customQuestion
                 ? nextMistakes[existingIdx].customQuestion
@@ -472,11 +540,28 @@ export default function App() {
   const handleSaveQuestionsToLocalDb = useCallback(async (questions: Question[]) => {
     const merged = await saveLocalQuestions(questions);
     setLocalQuestions(merged);
+    if (typeof window !== 'undefined' && window.location.protocol !== 'file:') {
+      fetch('/api/custom-questions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ questions }),
+      }).catch(() => {});
+    }
   }, []);
 
   const handleDeleteLocalQuestion = useCallback(async (questionId: string) => {
     const remaining = await deleteLocalQuestion(questionId);
     setLocalQuestions(remaining);
+    if (typeof window !== 'undefined' && window.location.protocol !== 'file:') {
+      fetch(`/api/custom-questions/${encodeURIComponent(questionId)}`, {
+        method: 'DELETE',
+      }).catch(() => {});
+    }
+  }, []);
+
+  const handleOpenQuestionScanner = useCallback((node?: KnowledgeNode | null) => {
+    setScannerInitialNode(node ?? null);
+    setScannerOpen(true);
   }, []);
 
   const handlePracticeNode = (node: KnowledgeNode, firstQuestionId?: string) => {
@@ -516,6 +601,31 @@ export default function App() {
       />
 
       <main className="flex-1 pb-12">
+        {activeTab === 'home' && (
+          <HomeOverviewView
+            nodeMasteryMap={state.nodeMasteryMap}
+            mistakes={state.mistakes}
+            localQuestions={localQuestions}
+            dailyProgress={state.dailyProgress}
+            textbookEdition={textbookEdition}
+            onChangeTextbookEdition={setTextbookEdition}
+            onOpenGraphAtNode={(nodeId) => handleInspectGraphNode(nodeId)}
+            onStartDiagnosisAtNode={(nodeId) => {
+              setDiagnosisStageScope(null);
+              setDiagnosisTargetNodeId(nodeId);
+              setActiveTab('diagnosis');
+            }}
+            onStartStageDiagnosis={(subject, stage) => {
+              setDiagnosisTargetNodeId(null);
+              setDiagnosisStageScope({ subject, stage });
+              setActiveTab('diagnosis');
+            }}
+            onGoPractice={() => setActiveTab('practice')}
+            onGoReport={() => setActiveTab('report')}
+            onOpenQuestionScanner={() => handleOpenQuestionScanner(null)}
+          />
+        )}
+
         {activeTab === 'graph' && (
           <KnowledgeGraphView
             selectedNodeId={selectedGraphNodeId}
@@ -523,8 +633,35 @@ export default function App() {
             nodeMasteryMap={state.nodeMasteryMap}
             mistakes={state.mistakes}
             localQuestions={localQuestions}
+            textbookEdition={textbookEdition}
+            onChangeTextbookEdition={setTextbookEdition}
             onPracticeNode={(node) => handlePracticeNode(node)}
             onOpenQuestionGenerator={(node) => setQuestionGenNode(node)}
+            onOpenQuestionScanner={(node) => handleOpenQuestionScanner(node)}
+            onDiagnoseNode={(node) => {
+              setDiagnosisStageScope(null);
+              setDiagnosisTargetNodeId(node.id);
+              setActiveTab('diagnosis');
+            }}
+          />
+        )}
+
+        {activeTab === 'diagnosis' && (
+          <AdaptiveDiagnosisView
+            initialTargetNodeId={diagnosisTargetNodeId}
+            initialStageScope={diagnosisStageScope}
+            localQuestions={localQuestions}
+            textbookEdition={textbookEdition}
+            onChangeTextbookEdition={setTextbookEdition}
+            onRecordDiagnosisAnswer={(question, answer) => {
+              handleRecordAttempt({ question, answer });
+            }}
+            onOpenGraphAtNode={(nodeId) => handleInspectGraphNode(nodeId)}
+            onPracticeNode={(node) => handlePracticeNode(node)}
+            onClearInitialScope={() => {
+              setDiagnosisTargetNodeId(null);
+              setDiagnosisStageScope(null);
+            }}
           />
         )}
 
@@ -539,11 +676,14 @@ export default function App() {
             mistakes={state.mistakes}
             localQuestions={localQuestions}
             solvedHistory={state.solvedHistory}
+            textbookEdition={textbookEdition}
+            onChangeTextbookEdition={setTextbookEdition}
             onRecordAttempt={handleRecordAttempt}
             onSaveAiDiagnosis={handleSaveAiDiagnosis}
             onInspectGraphNode={handleInspectGraphNode}
             onOpenAiTutor={handleOpenAiTutor}
             onOpenQuestionGenerator={(node) => setQuestionGenNode(node)}
+            onOpenQuestionScanner={handleOpenQuestionScanner}
             onDeleteLocalQuestion={handleDeleteLocalQuestion}
             onGoToMistakes={() => setActiveTab('mistakes')}
           />
@@ -600,8 +740,33 @@ export default function App() {
         onStartPracticeNode={handlePracticeNode}
       />
 
-      <footer className="border-t border-slate-200 bg-white py-4 px-6 text-center text-xs text-slate-500 no-print">
-        全科知识图谱与错题自适应系统 · 支持离线刷题与手机桌面安装
+      <PhotoQuestionScannerModal
+        isOpen={scannerOpen}
+        initialNode={scannerInitialNode}
+        existingCustomCount={localQuestions.length}
+        localQuestions={localQuestions}
+        textbookEdition={textbookEdition}
+        onClose={() => setScannerOpen(false)}
+        onSaveQuestions={handleSaveQuestionsToLocalDb}
+        onPracticeQuestionNow={(q) => handlePracticeSpecificQuestion(q.id)}
+      />
+
+      <footer className="border-t border-slate-200 bg-white py-4 px-6 text-center text-xs text-slate-500 no-print flex flex-wrap items-center justify-center gap-4">
+        <span>学脉通 · K12 上教版 / 人教版双教材知识图谱与错题自适应系统</span>
+        <button
+          type="button"
+          onClick={() => setActiveTab('report')}
+          className="text-teal-700 hover:underline"
+        >
+          学情报告
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('architecture')}
+          className="text-slate-600 hover:underline"
+        >
+          架构与课标说明
+        </button>
       </footer>
       <OfflineIndicator />
     </div>

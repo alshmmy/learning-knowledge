@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowUpRight,
   Bot,
+  Camera,
   CheckCircle2,
   CheckSquare,
   ChevronLeft,
@@ -11,6 +12,7 @@ import {
   Database,
   FilePlus2,
   GitMerge,
+  Image as ImageIcon,
   PlusCircle,
   RotateCcw,
   Search,
@@ -38,6 +40,7 @@ import {
   StageId,
   StudentAnswerValue,
   SubjectId,
+  TextbookEdition,
 } from '../types/curriculum';
 import {
   evaluateQuestionAnswer,
@@ -46,6 +49,7 @@ import {
   isAnswerProvided,
 } from '../utils/questionEvaluator';
 import { AiTutorContext } from './AiTutorDrawer';
+import { SHANGHAI_DISTRICTS } from '../data/k12ShanghaiBank';
 
 interface PracticeLabViewProps {
   initialNodeFilter: string | null;
@@ -54,6 +58,8 @@ interface PracticeLabViewProps {
   mistakes: MistakeRecord[];
   localQuestions: Question[];
   solvedHistory: Record<string, boolean>;
+  textbookEdition: TextbookEdition;
+  onChangeTextbookEdition: (edition: TextbookEdition) => void;
   onRecordAttempt: (params: {
     question: Question;
     answer: StudentAnswerValue;
@@ -62,6 +68,7 @@ interface PracticeLabViewProps {
   onInspectGraphNode: (nodeId: string) => void;
   onOpenAiTutor: (ctx: AiTutorContext) => void;
   onOpenQuestionGenerator: (node: KnowledgeNode) => void;
+  onOpenQuestionScanner: (node?: KnowledgeNode | null) => void;
   onDeleteLocalQuestion: (questionId: string) => void;
   onGoToMistakes: () => void;
 }
@@ -76,11 +83,14 @@ export const PracticeLabView: React.FC<PracticeLabViewProps> = ({
   mistakes,
   localQuestions,
   solvedHistory,
+  textbookEdition,
+  onChangeTextbookEdition,
   onRecordAttempt,
   onSaveAiDiagnosis,
   onInspectGraphNode,
   onOpenAiTutor,
   onOpenQuestionGenerator,
+  onOpenQuestionScanner,
   onDeleteLocalQuestion,
   onGoToMistakes,
 }) => {
@@ -88,9 +98,14 @@ export const PracticeLabView: React.FC<PracticeLabViewProps> = ({
   const [subjectFilter, setSubjectFilter] = useState<SubjectId | 'all'>('all');
   const [typeFilter, setTypeFilter] = useState<QuestionType | 'all'>('all');
   const [difficultyFilter, setDifficultyFilter] = useState<'all' | '基础' | '进阶' | '压轴'>('all');
+  const [editionFilter, setEditionFilter] = useState<
+    'all' | 'shanghai' | 'renjiao' | 'custom_scan'
+  >('all');
+  const [districtFilter, setDistrictFilter] = useState<string>('all');
   const [searchKeyword, setSearchKeyword] = useState<string>('');
   const [nodeFilter, setNodeFilter] = useState<string | null>(initialNodeFilter);
   const [page, setPage] = useState<number>(1);
+  const [showPhotoPreview, setShowPhotoPreview] = useState<boolean>(false);
 
   const allQuestions = useMemo(
     () => [...localQuestions, ...QUESTIONS],
@@ -160,6 +175,7 @@ export const PracticeLabView: React.FC<PracticeLabViewProps> = ({
       setActiveQuestionId(initialQuestionId);
       setAnswerValue(undefined);
       setSubmitted(false);
+      setShowPhotoPreview(false);
       setAiResult(null);
       setAiError(null);
     }
@@ -167,7 +183,7 @@ export const PracticeLabView: React.FC<PracticeLabViewProps> = ({
 
   useEffect(() => {
     setPage(1);
-  }, [stageFilter, subjectFilter, typeFilter, difficultyFilter, nodeFilter, searchKeyword]);
+  }, [stageFilter, subjectFilter, typeFilter, difficultyFilter, editionFilter, districtFilter, nodeFilter, searchKeyword]);
 
   const filteredQuestions = useMemo(() => {
     const kw = searchKeyword.trim().toLowerCase();
@@ -177,13 +193,23 @@ export const PracticeLabView: React.FC<PracticeLabViewProps> = ({
       if (subjectFilter !== 'all' && q.subject !== subjectFilter) return false;
       if (typeFilter !== 'all' && q.type !== typeFilter) return false;
       if (difficultyFilter !== 'all' && q.difficulty !== difficultyFilter) return false;
+      if (editionFilter === 'shanghai' && q.edition !== 'shanghai') return false;
+      if (editionFilter === 'renjiao' && q.edition !== 'renjiao') return false;
+      if (
+        editionFilter === 'custom_scan' &&
+        q.source !== 'custom' &&
+        q.source !== 'doubao'
+      ) {
+        return false;
+      }
+      if (districtFilter !== 'all' && q.district !== districtFilter) return false;
       if (kw) {
-        const hay = `${q.title} ${q.stem} ${q.gradeLabel}`.toLowerCase();
+        const hay = `${q.title} ${q.stem} ${q.gradeLabel} ${q.district || ''} ${q.examYear || ''}`.toLowerCase();
         if (!hay.includes(kw)) return false;
       }
       return true;
     });
-  }, [allQuestions, stageFilter, subjectFilter, typeFilter, difficultyFilter, nodeFilter, searchKeyword]);
+  }, [allQuestions, stageFilter, subjectFilter, typeFilter, difficultyFilter, editionFilter, districtFilter, nodeFilter, searchKeyword]);
 
   const totalPages = Math.max(1, Math.ceil(filteredQuestions.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -224,6 +250,7 @@ export const PracticeLabView: React.FC<PracticeLabViewProps> = ({
     }
     setAnswerValue(undefined);
     setSubmitted(false);
+    setShowPhotoPreview(false);
     setLastMistakeId(null);
     setAiResult(null);
     setAiError(null);
@@ -273,6 +300,63 @@ export const PracticeLabView: React.FC<PracticeLabViewProps> = ({
     setAiResult(null);
     setAiError(null);
   };
+
+  const handleNextProgressiveQuestion = () => {
+    if (filteredQuestions.length === 0) return;
+    const currentDiff = activeQuestion?.difficulty ?? '基础';
+    const nextTierOrder: Array<'基础' | '进阶' | '压轴'> =
+      currentDiff === '基础'
+        ? ['进阶', '压轴', '基础']
+        : currentDiff === '进阶'
+        ? ['压轴', '基础', '进阶']
+        : ['基础', '进阶', '压轴'];
+
+    const pool = activeQuestion
+      ? filteredQuestions.filter(
+          (q) =>
+            q.id !== activeQuestion.id &&
+            (!nodeFilter ? q.knowledgeNodeId === activeQuestion.knowledgeNodeId || filteredQuestions.length < 30 : true)
+        )
+      : filteredQuestions;
+
+    const searchPool = pool.length > 0 ? pool : filteredQuestions;
+    let chosen: Question | undefined;
+    for (const tier of nextTierOrder) {
+      const unsolvedTier = searchPool.filter(
+        (q) => q.difficulty === tier && solvedHistory[q.id] !== true
+      );
+      if (unsolvedTier.length > 0) {
+        chosen = unsolvedTier[Math.floor(Math.random() * Math.min(unsolvedTier.length, 30))];
+        break;
+      }
+      const anyTier = searchPool.filter((q) => q.difficulty === tier);
+      if (anyTier.length > 0) {
+        chosen = anyTier[Math.floor(Math.random() * Math.min(anyTier.length, 30))];
+        break;
+      }
+    }
+    if (!chosen) {
+      chosen = searchPool[0];
+    }
+    if (chosen) {
+      handleSelectQuestion(chosen.id);
+    }
+  };
+
+  const activeNodeDifficultySummary = useMemo(() => {
+    if (!activeQuestion) return null;
+    const targetId = activeQuestion.knowledgeNodeId;
+    let basic = 0;
+    let mid = 0;
+    let hard = 0;
+    for (const q of allQuestions) {
+      if (q.knowledgeNodeId !== targetId) continue;
+      if (q.difficulty === '基础') basic++;
+      else if (q.difficulty === '进阶') mid++;
+      else hard++;
+    }
+    return { basic, mid, hard, total: basic + mid + hard };
+  }, [activeQuestion, allQuestions]);
 
   const evaluation = useMemo(() => {
     if (!submitted || !activeQuestion) return null;
@@ -359,11 +443,11 @@ export const PracticeLabView: React.FC<PracticeLabViewProps> = ({
               全学科分级练习与错因溯源
             </h1>
             <p className="mt-1 text-sm text-slate-600">
-              涵盖 61 个精细知识点（内置{' '}
+              涵盖 {KNOWLEDGE_NODES.length} 个精细知识点（内置{' '}
               <span className="tabular-nums font-semibold text-slate-900">
                 {QUESTIONS.length.toLocaleString()}
               </span>{' '}
-              题 + 设备本地豆包题库{' '}
+              题，含上教版 / 人教版双教材题库 + 自建/拍照题{' '}
               <span className="tabular-nums font-semibold text-blue-700">
                 {localQuestions.length}
               </span>{' '}
@@ -372,6 +456,49 @@ export const PracticeLabView: React.FC<PracticeLabViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <div
+              className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg"
+              role="group"
+              aria-label="教材版本快捷切换"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeTextbookEdition('shanghai');
+                  setEditionFilter('shanghai');
+                }}
+                className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  textbookEdition === 'shanghai'
+                    ? 'bg-white text-teal-800 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                上教版
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeTextbookEdition('renjiao');
+                  setEditionFilter('renjiao');
+                  setDistrictFilter('all');
+                }}
+                className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  textbookEdition === 'renjiao'
+                    ? 'bg-white text-blue-800 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                人教版
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpenQuestionScanner(filterNodeObj ?? null)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              批量拍照 / Word·PDF 导题入库
+            </button>
             {filterNodeObj && (
               <button
                 type="button"
@@ -379,7 +506,7 @@ export const PracticeLabView: React.FC<PracticeLabViewProps> = ({
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap"
               >
                 <PlusCircle className="w-3.5 h-3.5" />
-                为「{filterNodeObj.title}」从豆包找题 / 出题
+                为「{filterNodeObj.title}」从豆包找题
               </button>
             )}
             {nodeFilter && NODE_MAP[nodeFilter] && (
@@ -494,6 +621,45 @@ export const PracticeLabView: React.FC<PracticeLabViewProps> = ({
               <option value="基础">基础巩固</option>
               <option value="进阶">进阶提升</option>
               <option value="压轴">压轴拔高</option>
+            </select>
+
+            <select
+              aria-label="按教材版本与来源筛选"
+              value={editionFilter}
+              onChange={(e) => {
+                const next = e.target.value as 'all' | 'shanghai' | 'renjiao' | 'custom_scan';
+                setEditionFilter(next);
+                if (next !== 'shanghai') setDistrictFilter('all');
+                if (next === 'shanghai' || next === 'renjiao') {
+                  onChangeTextbookEdition(next);
+                }
+              }}
+              className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-600"
+            >
+              <option value="all">全部教材来源</option>
+              <option value="shanghai">上教版 · 上海各区真题</option>
+              <option value="renjiao">人教版 · 统编教材同步</option>
+              <option value="custom_scan">家长拍照 / 导题入库 ({localQuestions.length})</option>
+            </select>
+
+            <select
+              aria-label="按上海区县筛选"
+              value={districtFilter}
+              onChange={(e) => {
+                const d = e.target.value;
+                setDistrictFilter(d);
+                if (d !== 'all' && editionFilter === 'all') {
+                  setEditionFilter('shanghai');
+                }
+              }}
+              className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-600"
+            >
+              <option value="all">全部区县</option>
+              {SHANGHAI_DISTRICTS.map((d) => (
+                <option key={d} value={d}>
+                  上海·{d}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -631,12 +797,28 @@ export const PracticeLabView: React.FC<PracticeLabViewProps> = ({
                           <span className="text-slate-700 font-medium">
                             {getQuestionTypeLabel(q.type)}
                           </span>
-                          {isLocal && (
+                          {isLocal ? (
                             <>
                               <span aria-hidden="true">·</span>
-                              <span className="text-blue-700 font-medium">豆包本地库</span>
+                              <span className="text-teal-700 font-medium">
+                                {q.photoDataUrl ? '拍照录入' : '自建/豆包'}
+                              </span>
                             </>
-                          )}
+                          ) : q.edition === 'shanghai' ? (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-teal-700 font-medium">
+                                上教版{q.district ? `·${q.district}` : ''}
+                              </span>
+                            </>
+                          ) : q.edition === 'renjiao' ? (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-blue-700 font-medium">
+                                人教版{q.examType ? `·${q.examType}` : ''}
+                              </span>
+                            </>
+                          ) : null}
                         </div>
                         {mistake && mistake.status !== 'mastered' ? (
                           <span className="text-rose-600 font-medium shrink-0">有错题记录</span>
@@ -752,12 +934,40 @@ export const PracticeLabView: React.FC<PracticeLabViewProps> = ({
                     </span>
                     <span aria-hidden="true">·</span>
                     <span>难度：{activeQuestion.difficulty}</span>
+                    {activeNodeDifficultySummary && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-slate-600 tabular-nums">
+                          本考点共 {activeNodeDifficultySummary.total} 题（基础 {activeNodeDifficultySummary.basic} / 进阶 {activeNodeDifficultySummary.mid} / 压轴 {activeNodeDifficultySummary.hard}）
+                        </span>
+                      </>
+                    )}
+                    {activeQuestion.edition === 'shanghai' && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-teal-700 font-semibold">
+                          上教版{activeQuestion.district ? ` · ${activeQuestion.district}` : ''}
+                          {activeQuestion.examYear ? ` · ${activeQuestion.examYear}` : ''}
+                          {activeQuestion.examType ? ` ${activeQuestion.examType}` : ''}
+                        </span>
+                      </>
+                    )}
+                    {activeQuestion.edition === 'renjiao' && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-blue-700 font-semibold">
+                          人教版
+                          {activeQuestion.examYear ? ` · ${activeQuestion.examYear}` : ''}
+                          {activeQuestion.examType ? ` · ${activeQuestion.examType}` : ''}
+                        </span>
+                      </>
+                    )}
                     {(activeQuestion.source === 'doubao' ||
                       activeQuestion.source === 'custom') && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span className="text-blue-700 font-semibold">
-                          豆包找题 · 设备本地库
+                        <span className="text-teal-700 font-semibold">
+                          {activeQuestion.photoDataUrl ? '家长拍照录入' : '豆包找题 · 本地库'}
                         </span>
                       </>
                     )}
@@ -779,10 +989,10 @@ export const PracticeLabView: React.FC<PracticeLabViewProps> = ({
                         type="button"
                         onClick={() => onDeleteLocalQuestion(activeQuestion.id)}
                         className="inline-flex items-center gap-1 text-slate-400 hover:text-rose-600 transition-colors"
-                        title="从设备本地题库移除"
+                        title="从本地与服务端自定义题库移除"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                        删除本地题
+                        删除自建题
                       </button>
                     )}
                   </div>
@@ -796,6 +1006,27 @@ export const PracticeLabView: React.FC<PracticeLabViewProps> = ({
                   <p className="mt-3 text-[15px] text-slate-800 leading-relaxed whitespace-pre-line">
                     {activeQuestion.stem}
                   </p>
+                  {activeQuestion.photoDataUrl && (
+                    <div className="mt-3">
+                      <button
+                        type="button"
+                        onClick={() => setShowPhotoPreview((v) => !v)}
+                        className="inline-flex items-center gap-1.5 text-xs font-medium text-teal-700 hover:underline"
+                      >
+                        <ImageIcon className="w-3.5 h-3.5" />
+                        {showPhotoPreview ? '收起原始试卷照片' : '查看原始试卷照片'}
+                      </button>
+                      {showPhotoPreview && (
+                        <div className="mt-2 p-2 bg-slate-50 border border-slate-200 rounded-xl">
+                          <img
+                            src={activeQuestion.photoDataUrl}
+                            alt="原始纸质题目照片"
+                            className="max-h-72 rounded-lg object-contain mx-auto"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
             {/* Answer Input by Question Type */}
@@ -978,6 +1209,14 @@ export const PracticeLabView: React.FC<PracticeLabViewProps> = ({
                 </button>
               ) : (
                 <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleNextProgressiveQuestion}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                    下一题（梯度强化）
+                  </button>
                   <button
                     type="button"
                     onClick={handleResetQuestion}

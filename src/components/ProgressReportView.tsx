@@ -218,7 +218,7 @@ export const ProgressReportView: React.FC<ProgressReportViewProps> = ({
       }
 
       const today = new Date().toISOString().slice(0, 10);
-      pdf.save(`脉络学研_学习进度与错题分析报告_${today}.pdf`);
+      pdf.save(`学脉通_学习进度与错题分析报告_${today}.pdf`);
     } catch (err: unknown) {
       const message =
         err instanceof Error ? err.message : 'PDF 生成失败，请改用打印功能另存为 PDF。';
@@ -289,7 +289,7 @@ export const ProgressReportView: React.FC<ProgressReportViewProps> = ({
         <div className="bg-white border border-slate-200 rounded-xl px-6 py-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="font-display text-lg font-bold text-slate-900">
-              脉络学研 · K12 个性化学习进度与错题分析报告
+              学脉通 · K12 个性化学习进度与错题分析报告
             </div>
             <div className="text-xs text-slate-500 mt-0.5">
               适用对象：学生本人 / 家长 / 学科教师审阅 · 涵盖小学至高中全学科关联诊断

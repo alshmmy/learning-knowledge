@@ -10,11 +10,11 @@ interface TopBarProps {
 }
 
 const NAV_ITEMS: { id: AppTab; label: string }[] = [
+  { id: 'home', label: '首页概览' },
   { id: 'graph', label: '知识图谱' },
+  { id: 'diagnosis', label: '前置诊断' },
   { id: 'practice', label: '学科练习' },
   { id: 'mistakes', label: '错题组卷' },
-  { id: 'report', label: '学情报告' },
-  { id: 'architecture', label: '架构方案' },
 ];
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -29,10 +29,10 @@ export const TopBar: React.FC<TopBarProps> = ({
         {/* Zone 1: Single-line Brand Wordmark */}
         <button
           type="button"
-          onClick={() => onSelectTab('graph')}
-          className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
+          onClick={() => onSelectTab('home')}
+          className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 rounded"
         >
-          脉络学研
+          学脉通
         </button>
 
         {/* Zone 2: 5 concise single-line navigation links */}
@@ -47,9 +47,9 @@ export const TopBar: React.FC<TopBarProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`relative py-5 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded ${
+                className={`relative py-5 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 rounded ${
                   isActive
-                    ? 'text-blue-700 font-semibold'
+                    ? 'text-teal-700 font-semibold'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -57,7 +57,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 {isActive && (
                   <span
                     aria-hidden="true"
-                    className="absolute inset-x-0 bottom-0 h-0.5 bg-blue-700"
+                    className="absolute inset-x-0 bottom-0 h-0.5 bg-teal-700"
                   />
                 )}
               </button>
@@ -71,7 +71,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={onQuickStartExam}
-            className="px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-blue-700 tabular-nums"
+            className="px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-teal-700 tabular-nums"
           >
             智能错题重练{unmasteredCount > 0 ? ` (${unmasteredCount})` : ''}
           </button>
@@ -92,7 +92,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               onClick={() => onSelectTab(item.id)}
               className={`py-1.5 px-2 whitespace-nowrap shrink-0 rounded transition-colors ${
                 isActive
-                  ? 'text-blue-700 bg-blue-50 font-semibold'
+                  ? 'text-teal-700 bg-teal-50 font-semibold'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >

@@ -1,4 +1,5 @@
 import { KnowledgeNode } from '../types/curriculum';
+import { EXTRA_KNOWLEDGE_NODES } from './k12ExtraNodes';
 
 export const KNOWLEDGE_NODES: KnowledgeNode[] = [
   // ==================== 数学 (13个精细节点) ====================
@@ -1582,7 +1583,7 @@ export const KNOWLEDGE_NODES: KnowledgeNode[] = [
     prerequisites: [],
     crossSubjectLinks: [],
     x: 192,
-    y: 1430,
+    y: 1510,
     baseMastery: 90,
   },
   {
@@ -1610,7 +1611,7 @@ export const KNOWLEDGE_NODES: KnowledgeNode[] = [
       { targetId: 'jun_his_modern', relation: '新中国成立后民主法治建设与宪法演进历史', strength: 2 },
     ],
     x: 577,
-    y: 1430,
+    y: 1510,
     baseMastery: 85,
   },
   {
@@ -1637,7 +1638,7 @@ export const KNOWLEDGE_NODES: KnowledgeNode[] = [
       { targetId: 'sen_his_econ', relation: '现代市场经济与国家调控历史经验对照', strength: 3 },
     ],
     x: 874,
-    y: 1430,
+    y: 1510,
     baseMastery: 79,
   },
   {
@@ -1665,9 +1666,10 @@ export const KNOWLEDGE_NODES: KnowledgeNode[] = [
       { targetId: 'sen_his_evidence', relation: '社会存在决定社会意识、生产力与生产关系史观', strength: 3 },
     ],
     x: 1052,
-    y: 1430,
+    y: 1510,
     baseMastery: 81,
   },
+  ...EXTRA_KNOWLEDGE_NODES,
 ];
 
 export const NODE_MAP = Object.fromEntries(

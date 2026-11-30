@@ -99,11 +99,11 @@ export default defineConfig(({ mode }) => {
               ],
               manifest: {
                 id: '/',
-                name: '全科知识图谱与错题自适应系统',
-                short_name: '全科错题图谱',
+                name: '学脉通 · K12双教材知识图谱与错题自适应系统',
+                short_name: '学脉通',
                 description:
-                  '中国小学到高中全学科知识脉络，提供智能错因溯源、跨学科关联图谱、错题智能重练组卷与个性化学习进度报告。',
-                theme_color: '#1D4ED8',
+                  '学脉通——中国小学到高中全学科知识脉络（上教版/人教版双教材），提供智能错因溯源、跨学科关联图谱、错题智能重练组卷与个性化学习进度报告。',
+                theme_color: '#0F766E',
                 background_color: '#F7F8FA',
                 display: 'standalone',
                 start_url: '/',

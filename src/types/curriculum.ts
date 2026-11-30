@@ -12,6 +12,8 @@ export type SubjectId =
   | 'geography'
   | 'science';
 
+export type TextbookEdition = 'shanghai' | 'renjiao';
+
 export type QuestionType = 'choice' | 'multi_choice' | 'fill_blank' | 'judge';
 
 export type AiProviderId = 'doubao' | 'qwen' | 'deepseek' | 'kimi' | 'gemini';
@@ -38,6 +40,11 @@ export interface KnowledgeNode {
   x: number;
   y: number;
   baseMastery: number;
+  editions?: TextbookEdition[];
+  shanghaiGradeLabel?: string;
+  renjiaoGradeLabel?: string;
+  shanghaiChapter?: string;
+  renjiaoChapter?: string;
 }
 
 export interface OptionErrorDiagnostic {
@@ -75,6 +82,11 @@ export interface Question {
   defaultDiagnostic: OptionErrorDiagnostic;
   extensionQuestionIds: string[];
   source?: 'builtin' | 'doubao' | 'custom';
+  edition?: 'shanghai' | 'renjiao' | 'general';
+  district?: string;
+  examYear?: string;
+  examType?: string;
+  photoDataUrl?: string;
   createdAt?: string;
 }
 
@@ -144,4 +156,11 @@ export interface DailyProgress {
   mistakesCleared: number;
 }
 
-export type AppTab = 'graph' | 'practice' | 'mistakes' | 'report' | 'architecture';
+export type AppTab =
+  | 'home'
+  | 'graph'
+  | 'diagnosis'
+  | 'practice'
+  | 'mistakes'
+  | 'report'
+  | 'architecture';
