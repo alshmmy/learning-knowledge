@@ -32,11 +32,11 @@ export default defineConfig(({ mode }) => {
               name: 'singlefile-file-protocol-compat',
               apply: 'build' as const,
               closeBundle() {
-                const outFile = path.resolve(__dirname, 'dist-offline/index.html');
+                const outFile = path.resolve(import.meta.dirname, 'dist-offline/index.html');
                 if (!fs.existsSync(outFile)) return;
                 let out = fs.readFileSync(outFile, 'utf-8');
 
-                const iconPath = path.resolve(__dirname, 'public/icon.svg');
+                const iconPath = path.resolve(import.meta.dirname, 'public/icon.svg');
                 if (fs.existsSync(iconPath)) {
                   const svg = fs
                     .readFileSync(iconPath, 'utf-8')
@@ -155,8 +155,8 @@ export default defineConfig(({ mode }) => {
           if (error || isSingleFile) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(import.meta.dirname, 'dist');
+          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
@@ -180,7 +180,7 @@ export default defineConfig(({ mode }) => {
       : undefined,
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {
