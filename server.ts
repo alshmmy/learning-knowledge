@@ -485,10 +485,33 @@ async function callOpenAiCompatibleProvider(
 }
 
 // ================= Health & AI Provider Status =================
+// 当前正在对外提供服务的构建信息，用来一眼确认"页面到底是新包还是旧包"
+function readBuildStamp() {
+  try {
+    const distDir = path.resolve(__dirname, 'dist');
+    const indexFile = path.join(distDir, 'index.html');
+    const stat = fs.statSync(indexFile);
+    let bundle: string | null = null;
+    try {
+      bundle =
+        fs
+          .readdirSync(path.join(distDir, 'assets'))
+          .filter((f) => /^index-.*\.js$/.test(f))
+          .sort()[0] ?? null;
+    } catch {
+      bundle = null;
+    }
+    return { indexMtime: stat.mtime.toISOString(), bundle };
+  } catch {
+    return null;
+  }
+}
+
 app.get('/api/health', (_req, res) => {
   const providers = getDomesticProviders();
   res.json({
     ok: true,
+    build: readBuildStamp(),
     providers: {
       doubao: Boolean(providers.doubao.apiKey),
       qwen: Boolean(providers.qwen.apiKey),
