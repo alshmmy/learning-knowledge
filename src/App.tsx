@@ -32,6 +32,7 @@ import { ProgressReportView } from './components/ProgressReportView';
 import { ArchitectureBlueprintView } from './components/ArchitectureBlueprintView';
 import { AiTutorContext, AiTutorDrawer } from './components/AiTutorDrawer';
 import { DoubaoQuestionModal } from './components/DoubaoQuestionModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
 
 const STORAGE_KEY = 'k12_knowledge_mistake_state_v2';
 
@@ -597,8 +598,9 @@ export default function App() {
       />
 
       <footer className="border-t border-slate-200 bg-white py-4 px-6 text-center text-xs text-slate-500 no-print">
-        脉络学研 · 中国小学至高中 K12 全学科知识图谱与自适应错题闭环系统
+        全科知识图谱与错题自适应系统 · 支持离线刷题与手机桌面安装
       </footer>
+      <OfflineIndicator />
     </div>
   );
 }

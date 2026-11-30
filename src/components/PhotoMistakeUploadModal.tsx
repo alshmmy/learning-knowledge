@@ -354,37 +354,93 @@ export const PhotoMistakeUploadModal: React.FC<PhotoMistakeUploadModalProps> = (
     }
     setSaving(true);
     setSaveError(null);
-    try {
-      const res = await fetch('/api/mistakes', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          photoDataUrl: photoDataUrl || undefined,
-          title: title || `${SUBJECT_MAP[subject].label}拍照错题`,
-          stem: stem || '（见上传错题照片）',
+
+    const safeTitle = title || `${SUBJECT_MAP[subject].label}拍照错题`;
+    const safeStem = stem || '（见上传错题照片）';
+    const safeUserAns = userAnswerDisplay || '拍照错解';
+    const safeCorrectAns = correctAnswer || '见解析';
+    const safeErrorType = errorType || '拍照错题待复盘';
+    const safeErrorPoint =
+      errorPoint || '已上传错题照片，建议结合关联知识点逐项核查错因。';
+    const safeRootReason =
+      rootCauseReason ||
+      `建议同步巩固前置/关联节点：${
+        KNOWLEDGE_NODES.find((n) => n.id === linkedFoundationNodeId)?.title || ''
+      }`;
+    const safeAnalysis =
+      analysis || errorPoint || '请结合错题照片及标准思路重新独立演练一遍。';
+
+    const buildLocalMistake = (): MistakeRecord => {
+      const now = new Date();
+      const timestamp = now.toISOString().slice(0, 16).replace('T', ' ');
+      const customQuestionId = `q_custom_${Date.now()}`;
+      return {
+        id: `m_custom_${Date.now()}`,
+        questionId: customQuestionId,
+        userAnswerDisplay: safeUserAns,
+        timestamp,
+        errorType: safeErrorType,
+        problemPoint: safeRootReason,
+        errorPoint: safeErrorPoint,
+        linkedFoundationNodeId,
+        rootCauseReason: safeRootReason,
+        personalNote,
+        retryCount: 0,
+        consecutiveCorrect: 0,
+        status: 'unmastered',
+        photoDataUrl: photoDataUrl || undefined,
+        isCustomUpload: true,
+        customQuestion: {
+          id: customQuestionId,
+          type: 'fill_blank',
           stage,
           gradeLabel,
           subject,
-          userAnswerDisplay: userAnswerDisplay || '拍照错解',
-          correctAnswer: correctAnswer || '见解析',
-          errorType: errorType || '拍照错题待复盘',
-          errorPoint: errorPoint || '已上传错题照片，建议结合关联知识点逐项核查错因。',
-          linkedFoundationNodeId,
-          rootCauseReason:
-            rootCauseReason ||
-            `建议同步巩固前置/关联节点：${
-              KNOWLEDGE_NODES.find((n) => n.id === linkedFoundationNodeId)?.title || ''
-            }`,
-          analysis: analysis || errorPoint || '请结合错题照片及标准思路重新独立演练一遍。',
-          personalNote,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setSaveError(data.error || '保存失败，请重试。');
-        return;
+          knowledgeNodeId: linkedFoundationNodeId,
+          title: safeTitle,
+          stem: safeStem,
+          correctAnswers: [safeCorrectAns],
+          analysis: safeAnalysis,
+        },
+      };
+    };
+
+    try {
+      let savedRecord: MistakeRecord | null = null;
+      if (window.location.protocol !== 'file:' && navigator.onLine) {
+        try {
+          const res = await fetch('/api/mistakes', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              photoDataUrl: photoDataUrl || undefined,
+              title: safeTitle,
+              stem: safeStem,
+              stage,
+              gradeLabel,
+              subject,
+              userAnswerDisplay: safeUserAns,
+              correctAnswer: safeCorrectAns,
+              errorType: safeErrorType,
+              errorPoint: safeErrorPoint,
+              linkedFoundationNodeId,
+              rootCauseReason: safeRootReason,
+              analysis: safeAnalysis,
+              personalNote,
+            }),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.mistake) {
+              savedRecord = data.mistake as MistakeRecord;
+            }
+          }
+        } catch {
+          // Offline or static hosting: fall back to browser local storage
+        }
       }
-      onSaved(data.mistake);
+
+      onSaved(savedRecord ?? buildLocalMistake());
       setPhotoDataUrl('');
       setWebDoubaoReply('');
       setCopiedPhotoStatus(null);
@@ -400,8 +456,6 @@ export const PhotoMistakeUploadModal: React.FC<PhotoMistakeUploadModalProps> = (
       setOcrMessage(null);
       setOcrError(null);
       onClose();
-    } catch {
-      setSaveError('保存请求失败，请检查网络连接。');
     } finally {
       setSaving(false);
     }
