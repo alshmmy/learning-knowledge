@@ -120,14 +120,8 @@ export default function App() {
   const [questionGenNode, setQuestionGenNode] = useState<KnowledgeNode | null>(null);
   const [scannerOpen, setScannerOpen] = useState<boolean>(false);
   const [scannerInitialNode, setScannerInitialNode] = useState<KnowledgeNode | null>(null);
-  const [textbookEdition, setTextbookEdition] = useState<TextbookEdition>(() => {
-    try {
-      const saved = localStorage.getItem('k12_textbook_edition_v1');
-      return saved === 'renjiao' ? 'renjiao' : 'shanghai';
-    } catch {
-      return 'shanghai';
-    }
-  });
+  // 已移除人教版体系，教材版本固定为上教版（沪教五四制），旧存档一律回落到上教版
+  const [textbookEdition, setTextbookEdition] = useState<TextbookEdition>('shanghai');
 
   useEffect(() => {
     try {
@@ -623,6 +617,7 @@ export default function App() {
             onGoPractice={() => setActiveTab('practice')}
             onGoReport={() => setActiveTab('report')}
             onOpenQuestionScanner={() => handleOpenQuestionScanner(null)}
+            onPracticeNode={(node) => handlePracticeNode(node)}
           />
         )}
 
@@ -752,7 +747,7 @@ export default function App() {
       />
 
       <footer className="border-t border-slate-200 bg-white py-4 px-6 text-center text-xs text-slate-500 no-print flex flex-wrap items-center justify-center gap-4">
-        <span>学脉通 · K12 上教版 / 人教版双教材知识图谱与错题自适应系统</span>
+        <span>学脉通 · K12 上教版（沪教五四制）知识图谱与错题自适应系统</span>
         <button
           type="button"
           onClick={() => setActiveTab('report')}

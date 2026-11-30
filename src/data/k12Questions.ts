@@ -8,10 +8,9 @@ import { EXTRA_HUMANITIES_QUESTIONS } from './k12ExtraQuestionsHumanities';
 import { generateProceduralStemQuestions } from './k12ProceduralStem';
 import { generateProceduralHumanitiesQuestions } from './k12ProceduralHumanities';
 import { generateShanghaiEditionQuestions } from './k12ShanghaiBank';
-import { generateRenjiaoEditionQuestions } from './k12RenjiaoBank';
 import { generateGradedReinforcementQuestions } from './k12GradedReinforcementBank';
 
-export const QUESTIONS: Question[] = [
+const ALL_QUESTIONS: Question[] = [
   // ================= 小学题目 =================
   {
     id: 'q_pri_math_1',
@@ -1353,9 +1352,13 @@ export const QUESTIONS: Question[] = [
   ...generateProceduralStemQuestions(),
   ...generateProceduralHumanitiesQuestions(),
   ...generateShanghaiEditionQuestions(),
-  ...generateRenjiaoEditionQuestions(),
   ...generateGradedReinforcementQuestions(),
 ];
+
+// 已下线人教版体系，只保留上教版（沪教五四制）题目
+export const QUESTIONS: Question[] = ALL_QUESTIONS.filter(
+  (q) => q.edition !== 'renjiao'
+);
 
 export const QUESTION_MAP = Object.fromEntries(
   QUESTIONS.map((q) => [q.id, q])

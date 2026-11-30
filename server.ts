@@ -9,6 +9,9 @@ import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
 import JSZip from 'jszip';
 import { createWorker } from 'tesseract.js';
+import compression from 'compression';
+import { structurePaper, textToOcrLines } from './src/server/paperStructurer';
+import { recognizeWithRapidOcr } from './src/server/localOcr';
 
 dotenv.config();
 
@@ -22,6 +25,17 @@ const PORT = 3000;
 
 // Allow compressed base64 mistake photos & PDF/Word documents up to 14MB
 app.use(express.json({ limit: '14mb' }));
+// gzip：主包 1.8MB → 约 500KB，弱网/平板首屏明显更快
+app.use(
+  compression({
+    threshold: 1024,
+    level: 6,
+    filter: (req, res) => {
+      if (req.headers['x-no-compression']) return false;
+      return compression.filter(req, res);
+    },
+  })
+);
 
 // ================= Server-Side Mistake Database (JSON File Store) =================
 const DATA_DIR = path.resolve(__dirname, 'data');
@@ -113,9 +127,16 @@ function readMistakesDb(): StoredMistakeRecord[] {
   }
 }
 
-function writeMistakesDb(records: StoredMistakeRecord[]) {
+/** 原子写：先写临时文件再 rename，避免进程中断留下半截 JSON 损坏数据 */
+function writeJsonAtomic(filePath: string, data: unknown) {
   ensureDataDir();
-  fs.writeFileSync(MISTAKES_DB_PATH, JSON.stringify(records, null, 2), 'utf-8');
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf-8');
+  fs.renameSync(tmpPath, filePath);
+}
+
+function writeMistakesDb(records: StoredMistakeRecord[]) {
+  writeJsonAtomic(MISTAKES_DB_PATH, records);
 }
 
 function isSafeImageDataUrl(val: unknown): val is string {
@@ -138,8 +159,7 @@ function readCustomQuestionsDb(): StoredCustomQuestion[] {
 }
 
 function writeCustomQuestionsDb(records: StoredCustomQuestion[]) {
-  ensureDataDir();
-  fs.writeFileSync(CUSTOM_QUESTIONS_DB_PATH, JSON.stringify(records, null, 2), 'utf-8');
+  writeJsonAtomic(CUSTOM_QUESTIONS_DB_PATH, records);
 }
 
 const VALID_SUBJECTS = new Set([
@@ -939,9 +959,20 @@ app.post('/api/parse-document', async (req, res) => {
     const nonSpaceLen = combinedText.replace(/\s+/g, '').length;
 
     if (nonSpaceLen >= 40) {
+      const safeEdition1 =
+        editionHint === 'renjiao'
+          ? 'renjiao'
+          : editionHint === 'general'
+          ? 'general'
+          : 'shanghai';
+      const structured = structurePaper(textToOcrLines(combinedText), { editionHint: safeEdition1 });
       res.json({
         text: combinedText,
+        questions: structured.questions,
+        detected: structured.detected,
+        warnings: structured.warnings,
         isScannedPdf: false,
+        engineUsed: 'pdf-text-struct',
         pageCount: pdfDoc.numPages,
       });
       return;
@@ -1010,19 +1041,42 @@ app.post('/api/parse-document', async (req, res) => {
         .filter((f) => /^page-\d+\.png$/i.test(f))
         .sort();
 
-      const ocrPageTexts: string[] = [];
-      for (const pageFile of renderedPages) {
-        const pageBuf = fs.readFileSync(path.join(tmpDir, pageFile));
-        const pageTxt = await recognizeImageBufferWithTesseract(pageBuf);
-        if (pageTxt) ocrPageTexts.push(pageTxt);
+      const pageBuffers = renderedPages.map((pageFile) =>
+        fs.readFileSync(path.join(tmpDir, pageFile))
+      );
+      let ocrLines: ReturnType<typeof textToOcrLines> = [];
+      const rapidPages = await recognizeWithRapidOcr(
+        pageBuffers.map((b) => b.toString('base64'))
+      );
+      let ocrEngine = 'rapidocr';
+      if (rapidPages && rapidPages.some((p) => p.length > 0)) {
+        ocrLines = rapidPages.flat();
+      } else {
+        ocrEngine = 'tesseract';
+        const ocrPageTexts: string[] = [];
+        for (const pageBuf of pageBuffers) {
+          const pageTxt = await recognizeImageBufferWithTesseract(pageBuf);
+          if (pageTxt) ocrPageTexts.push(pageTxt);
+        }
+        ocrLines = textToOcrLines(ocrPageTexts.join('\n\n').trim());
       }
 
-      const ocrCombined = ocrPageTexts.join('\n\n').trim();
+      const safeEdition2 =
+        editionHint === 'renjiao'
+          ? 'renjiao'
+          : editionHint === 'general'
+          ? 'general'
+          : 'shanghai';
+      const scanStructured = structurePaper(ocrLines, { editionHint: safeEdition2 });
       res.json({
-        text: ocrCombined,
+        text: '',
+        questions: scanStructured.questions,
+        detected: scanStructured.detected,
+        warnings: scanStructured.warnings,
         isScannedPdf: true,
         ocrUsed: true,
-        engineUsed: 'local-ocr',
+        engineUsed: 'scanned-pdf-struct',
+        ocrEngine,
         pageCount: pdfDoc.numPages,
       });
     } finally {
@@ -1129,18 +1183,63 @@ app.post('/api/ai/ocr-question', async (req, res) => {
       return;
     }
 
-    // Zero-config built-in Tesseract OCR engine (always returns HTTP 200 without user setup)
-    const extractedPages: string[] = [];
-    for (const dataUrl of imageList) {
-      const base64Part = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
-      const imgBuf = Buffer.from(base64Part, 'base64');
-      const txt = await recognizeImageBufferWithTesseract(imgBuf);
-      if (txt) extractedPages.push(txt);
+    // ---- 零配置离线引擎：RapidOCR（本地 ONNX 模型）→ 版面重建 → 自动切题 → 知识点/难度/答案推断 ----
+    // 全程不需要 API Key：用户只上传照片，第二步由服务端自动完成，直接进第三步勾选入库
+    const base64Images = imageList.map((u) => (u.includes(',') ? u.split(',')[1] : u));
+    let structured: ReturnType<typeof structurePaper> | null = null;
+    let ocrEngine = 'rapidocr';
+
+    const rapidPages = await recognizeWithRapidOcr(base64Images);
+    if (rapidPages && rapidPages.some((p) => p.length > 0)) {
+      const allLines = rapidPages.flat();
+      structured = structurePaper(allLines, { editionHint: safeEdition });
+    } else {
+      ocrEngine = 'tesseract';
+      const extractedPages: string[] = [];
+      for (const dataUrl of imageList) {
+        const base64Part = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+        const imgBuf = Buffer.from(base64Part, 'base64');
+        const txt = await recognizeImageBufferWithTesseract(imgBuf);
+        if (txt) extractedPages.push(txt);
+      }
+      const joined = extractedPages.join('\n\n').trim();
+      structured = joined ? structurePaper(textToOcrLines(joined), { editionHint: safeEdition }) : null;
+      if (structured && structured.questions.length > 0) {
+        res.json({
+          questions: structured.questions,
+          detected: structured.detected,
+          warnings: structured.warnings,
+          text: joined,
+          engineUsed: 'local-ocr-struct',
+          ocrEngine,
+          pageCount: imageList.length,
+        });
+        return;
+      }
+      res.json({
+        text: extractedPages.join('\n\n').trim(),
+        engineUsed: 'local-ocr',
+        ocrEngine,
+        pageCount: imageList.length,
+      });
+      return;
+    }
+
+    if (!structured || structured.questions.length === 0) {
+      res.status(400).json({
+        error:
+          '未能从图片中切分出题目。请确认画面完整、字迹清晰（尽量只拍题目区域，避免手写答案压住题干），或改用 PDF/Word 原件。',
+      });
+      return;
     }
 
     res.json({
-      text: extractedPages.join('\n\n').trim(),
-      engineUsed: 'local-ocr',
+      questions: structured.questions,
+      detected: structured.detected,
+      warnings: structured.warnings,
+      text: '',
+      engineUsed: 'local-ocr-struct',
+      ocrEngine,
       pageCount: imageList.length,
     });
   } catch (err: unknown) {
@@ -1496,14 +1595,34 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
+    // 带 hash 的构建产物长缓存，index.html 不缓存，避免每次刷新重下 1.8MB
+    app.use(
+      '/assets',
+      express.static(path.join(distPath, 'assets'), {
+        maxAge: '1y',
+        immutable: true,
+        fallthrough: true,
+      })
+    );
+    app.use(express.static(distPath, { maxAge: 0, index: false, etag: true }));
+    app.get('*', (req, res) => {
+      // 静态资源没命中就是真 404，不再回退 index.html（否则会出现 200 + 首页 HTML 的假资源）
+      if (/\.[a-zA-Z0-9]{2,8}$/.test(req.path)) {
+        res.status(404).type('text/plain').send('Not Found');
+        return;
+      }
+      if (!req.accepts('html')) {
+        res.status(404).type('text/plain').send('Not Found');
+        return;
+      }
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Server running on http://localhost:${PORT}`);
+  // 默认只监听本机，避免局域网/容器外可直接访问数据库接口；需要外部访问时改 HOST 环境变量
+  const HOST = process.env.HOST || '127.0.0.1';
+  app.listen(PORT, HOST, () => {
+    console.log(`Server running on http://${HOST}:${PORT}`);
   });
 }
 

@@ -630,7 +630,7 @@ export const AdaptiveDiagnosisView: React.FC<AdaptiveDiagnosisViewProps> = ({
 
     ctx.fillStyle = '#CCFBF1';
     ctx.font = 'bold 26px sans-serif';
-    ctx.fillText('学脉通 · K12双教材知识图谱自适应诊断报告', 64, 72);
+    ctx.fillText('学脉通 · K12上教版知识图谱自适应诊断报告', 64, 72);
 
     ctx.fillStyle = '#FFFFFF';
     ctx.font = 'bold 42px sans-serif';
@@ -797,17 +797,6 @@ export const AdaptiveDiagnosisView: React.FC<AdaptiveDiagnosisViewProps> = ({
                   }`}
                 >
                   上教版
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onChangeTextbookEdition('renjiao')}
-                  className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    textbookEdition === 'renjiao'
-                      ? 'bg-white text-blue-800 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  人教版
                 </button>
               </div>
               {savedSession && !savedSession.finished && (

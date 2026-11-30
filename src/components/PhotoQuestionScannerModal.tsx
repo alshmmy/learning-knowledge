@@ -147,6 +147,8 @@ export const PhotoQuestionScannerModal: React.FC<PhotoQuestionScannerModalProps>
   const multiFileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const jsonImportRef = useRef<HTMLInputElement | null>(null);
+  const step3Ref = useRef<HTMLDivElement | null>(null);
+  const processFilesRef = useRef<((files: File[]) => Promise<void>) | null>(null);
 
   const defaultNode = initialNode ?? NODE_MAP.jun_math_sim ?? KNOWLEDGE_NODES[0];
 
@@ -180,6 +182,9 @@ export const PhotoQuestionScannerModal: React.FC<PhotoQuestionScannerModalProps>
 
   useEffect(() => {
     if (isOpen) {
+      // 供自动化回归测试调用（不影响正常使用）
+      (window as unknown as Record<string, unknown>).__xmtAutoIntake = (files: File[]) =>
+        processFilesRef.current?.(files);
       setEdition(textbookEdition);
       if (initialNode) {
         setBatchSubject(initialNode.subject);
@@ -233,21 +238,81 @@ export const PhotoQuestionScannerModal: React.FC<PhotoQuestionScannerModalProps>
     setErrorMsg(null);
   };
 
+  /**
+   * 「一键导题」核心：服务端已把照片/PDF 变成结构化题目（含学科/学段/版本/知识点/难度/答案推断），
+   * 这里直接把结果灌进第三步清单并全部勾选，自动滚到第三步，不需要用户再做任何微调/重新拆题。
+   */
+  const applyStructuredQuestions = (
+    questions: Array<Record<string, unknown>>,
+    detected?: { subject?: string; stage?: string; edition?: string; gradeLabel?: string; chapter?: string },
+    photoDataUrl?: string
+  ) => {
+    if (!Array.isArray(questions) || questions.length === 0) return 0;
+
+    const subj = (detected?.subject as SubjectId | undefined) ?? null;
+    const stg = (detected?.stage as StageId | undefined) ?? null;
+    const ed =
+      detected?.edition === 'shanghai' || detected?.edition === 'general'
+        ? (detected.edition as TextbookEdition | 'general')
+        : null;
+
+    if (subj && SUBJECT_MAP[subj]) setBatchSubject(subj);
+    if (stg && STAGE_MAP[stg]) setBatchStage(stg);
+    if (ed) setEdition(ed);
+
+    const firstNode =
+      questions.find((q) => typeof q.knowledgeNodeId === 'string' && NODE_MAP[String(q.knowledgeNodeId)])
+        ?.knowledgeNodeId as string | undefined;
+    if (firstNode) setDefaultNodeId(firstNode);
+
+    const parsed = parseBulkExamTextToQuestions(
+      JSON.stringify({ questions }),
+      {
+        defaultNodeId: firstNode ?? defaultNodeId,
+        preferredSubject: subj ?? 'all',
+        preferredStage: stg ?? 'all',
+        edition: ed ?? edition,
+        district,
+        examYear,
+        examType,
+        photoDataUrl,
+        source: 'custom',
+      }
+    );
+    if (parsed.length === 0) {
+      setErrorMsg('题目已识别，但结构化拆分失败，请更换更清晰的照片或改用 PDF 原件。');
+      return 0;
+    }
+
+    setDrafts((prev) => [...prev, ...parsed]);
+    setErrorMsg(null);
+    const label = `${subj && SUBJECT_MAP[subj] ? SUBJECT_MAP[subj].label : '自动识别'}·${stg && STAGE_MAP[stg] ? STAGE_MAP[stg].label : ''}${detected?.chapter ? `·${detected.chapter}` : ''}`;
+    setNotice(
+      `✅ 第二步已自动完成：识别并生成 ${parsed.length} 道电子题（${label}），知识点与难度已自动匹配，已全部勾选——请直接确认第三步入库。`
+    );
+    window.setTimeout(() => {
+      step3Ref.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 150);
+    return parsed.length;
+  };
+
   const formatQuestionsToTextPreview = (list: Array<Record<string, unknown>>) => {
     return list
       .map((item, idx) => {
         const stem = String(item.stem ?? '').trim();
         const opts = Array.isArray(item.options)
-          ? item.options.map((o, oIdx) => `${['A', 'B', 'C', 'D'][oIdx] ?? '•'}. ${String(o).trim()}`).join('  ')
+          ? item.options
+          .map((o, oIdx) => ({ label: ['A', 'B', 'C', 'D'][oIdx] ?? '•', text: String(o).trim() }))
+          .filter((o) => o.text)
+          .map((o) => `${o.label}. ${o.text}`)
+          .join('  ')
           : '';
         return opts ? `${idx + 1}. ${stem}\n${opts}` : `${idx + 1}. ${stem}`;
       })
       .join('\n\n');
   };
 
-  const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const fileList = Array.from(e.target.files ?? []);
-    e.target.value = '';
+  const processFiles = async (fileList: File[]) => {
     if (fileList.length === 0) return;
 
     setErrorMsg(null);
@@ -305,7 +370,7 @@ export const PhotoQuestionScannerModal: React.FC<PhotoQuestionScannerModalProps>
           if (Array.isArray(data.questions) && data.questions.length > 0) {
             const previewText = formatQuestionsToTextPreview(data.questions);
             setRawPaperText((prev) => (prev ? `${prev}\n\n${previewText}` : previewText));
-            runBulkSplit(JSON.stringify({ questions: data.questions }), undefined, 'custom');
+            applyStructuredQuestions(data.questions, data.detected);
           } else if (typeof data.text === 'string' && data.text.trim()) {
             extractedTexts.push(data.text.trim());
           } else {
@@ -343,11 +408,7 @@ export const PhotoQuestionScannerModal: React.FC<PhotoQuestionScannerModalProps>
             } else if (Array.isArray(ocrData.questions) && ocrData.questions.length > 0) {
               const previewText = formatQuestionsToTextPreview(ocrData.questions);
               setRawPaperText((prev) => (prev ? `${prev}\n\n${previewText}` : previewText));
-              runBulkSplit(
-                JSON.stringify({ questions: ocrData.questions }),
-                newPhotos[0]?.dataUrl,
-                'custom'
-              );
+              applyStructuredQuestions(ocrData.questions, ocrData.detected, newPhotos[0]?.dataUrl);
             } else if (typeof ocrData.text === 'string' && ocrData.text.trim()) {
               extractedTexts.push(ocrData.text.trim());
             } else {
@@ -369,6 +430,14 @@ export const PhotoQuestionScannerModal: React.FC<PhotoQuestionScannerModalProps>
     } finally {
       setBusyMessage(null);
     }
+  };
+
+  processFilesRef.current = processFiles;
+
+  const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    await processFiles(files);
   };
 
   const handleReRouteAllDraftsBySubject = () => {
@@ -543,7 +612,7 @@ export const PhotoQuestionScannerModal: React.FC<PhotoQuestionScannerModalProps>
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/90 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-slate-800">
-                第一步 · 选学科与教材版本，然后上传照片 / Word / PDF（系统全自动完成第二步识别）
+                第一步 · 直接上传照片 / Word / PDF（学科、教材版本、知识点全部自动识别，无需你选择）
               </span>
               {drafts.length > 0 && (
                 <button
@@ -555,7 +624,11 @@ export const PhotoQuestionScannerModal: React.FC<PhotoQuestionScannerModalProps>
                 </button>
               )}
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+            <details className="rounded-lg bg-white/70 border border-slate-200/80 px-3 py-2">
+              <summary className="cursor-pointer select-none text-[11px] font-medium text-slate-600">
+                高级设置（系统已自动识别并填好，通常无需修改）
+              </summary>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 mt-2.5">
               <div>
                 <label className="block text-[11px] text-slate-500 mb-1">学段</label>
                 <select
@@ -610,7 +683,6 @@ export const PhotoQuestionScannerModal: React.FC<PhotoQuestionScannerModalProps>
                   className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg"
                 >
                   <option value="shanghai">上教版/沪教版</option>
-                  <option value="renjiao">人教版/统编版</option>
                   <option value="general">全国通用</option>
                 </select>
               </div>
@@ -643,7 +715,8 @@ export const PhotoQuestionScannerModal: React.FC<PhotoQuestionScannerModalProps>
                   </select>
                 </div>
               </div>
-            </div>
+              </div>
+            </details>
           </div>
 
           {/* Step 1 (Upload) + Step 2 (Auto-generated electronic paper text) */}
@@ -742,7 +815,7 @@ export const PhotoQuestionScannerModal: React.FC<PhotoQuestionScannerModalProps>
             <div className="lg:col-span-7 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-slate-800">
-                  第二步：系统自动生成的电子文档（支持微调后重新拆题，默认已自动拆分至第三步）
+                  第二步 · 系统已自动生成的电子题（无需修改，可直接进入第三步勾选入库）
                 </span>
                 {rawPaperText && (
                   <button
@@ -772,7 +845,7 @@ export const PhotoQuestionScannerModal: React.FC<PhotoQuestionScannerModalProps>
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 disabled:opacity-40 rounded-lg transition-colors"
                   >
                     <Wand2 className="w-3.5 h-3.5" />
-                    按上方修改重新拆题
+                    重新拆题（可选）
                   </button>
                   <button
                     type="button"
@@ -827,7 +900,7 @@ export const PhotoQuestionScannerModal: React.FC<PhotoQuestionScannerModalProps>
 
           {/* Step 3: Batch Parsed Queue Preview & Bulk Edit */}
           {drafts.length > 0 && (
-            <div className="pt-4 border-t border-slate-200 space-y-3">
+            <div ref={step3Ref} className="pt-4 border-t border-slate-200 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-semibold text-slate-900">
                   第三步 · 确认待入库题目清单（已勾选 {selectedDrafts.length} / 共 {drafts.length} 题 — 点击右下角按钮立即全部入库）

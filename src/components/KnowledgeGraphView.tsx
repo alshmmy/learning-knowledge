@@ -597,17 +597,6 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
             >
               上教版（五四制）
             </button>
-            <button
-              type="button"
-              onClick={() => onChangeTextbookEdition('renjiao')}
-              className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                textbookEdition === 'renjiao'
-                  ? 'bg-white text-blue-800 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              人教版（六三制）
-            </button>
           </div>
 
           <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
@@ -1305,7 +1294,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
               {selectedNode.title}
             </h2>
             <p className="text-[11px] text-slate-500 mt-1">
-              {textbookEdition === 'shanghai' ? '上教版' : '人教版'}教材章节：{selectedMeta.chapter} · {selectedMeta.domain}
+              上教版教材章节：{selectedMeta.chapter} · {selectedMeta.domain}
             </p>
             <p className="mt-2 text-xs text-slate-600 leading-relaxed">
               {selectedNode.description}

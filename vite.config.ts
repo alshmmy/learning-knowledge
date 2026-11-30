@@ -130,6 +130,10 @@ export default defineConfig(({ mode }) => {
                 ],
               },
               workbox: {
+                // 发版后新 Service Worker 立即接管，避免平板/浏览器一直看到旧版本
+                skipWaiting: true,
+                clientsClaim: true,
+                cleanupOutdatedCaches: true,
                 maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
                 globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
                 globIgnores: ['download/**', 'offline/**'],

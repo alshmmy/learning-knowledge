@@ -194,7 +194,6 @@ export const PracticeLabView: React.FC<PracticeLabViewProps> = ({
       if (typeFilter !== 'all' && q.type !== typeFilter) return false;
       if (difficultyFilter !== 'all' && q.difficulty !== difficultyFilter) return false;
       if (editionFilter === 'shanghai' && q.edition !== 'shanghai') return false;
-      if (editionFilter === 'renjiao' && q.edition !== 'renjiao') return false;
       if (
         editionFilter === 'custom_scan' &&
         q.source !== 'custom' &&
@@ -447,7 +446,7 @@ export const PracticeLabView: React.FC<PracticeLabViewProps> = ({
               <span className="tabular-nums font-semibold text-slate-900">
                 {QUESTIONS.length.toLocaleString()}
               </span>{' '}
-              题，含上教版 / 人教版双教材题库 + 自建/拍照题{' '}
+              题，含上教版题库 + 自建/拍照题{' '}
               <span className="tabular-nums font-semibold text-blue-700">
                 {localQuestions.length}
               </span>{' '}
@@ -474,21 +473,6 @@ export const PracticeLabView: React.FC<PracticeLabViewProps> = ({
                 }`}
               >
                 上教版
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onChangeTextbookEdition('renjiao');
-                  setEditionFilter('renjiao');
-                  setDistrictFilter('all');
-                }}
-                className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                  textbookEdition === 'renjiao'
-                    ? 'bg-white text-blue-800 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                人教版
               </button>
             </div>
             <button
@@ -627,18 +611,17 @@ export const PracticeLabView: React.FC<PracticeLabViewProps> = ({
               aria-label="按教材版本与来源筛选"
               value={editionFilter}
               onChange={(e) => {
-                const next = e.target.value as 'all' | 'shanghai' | 'renjiao' | 'custom_scan';
+                const next = e.target.value as 'all' | 'shanghai' | 'custom_scan';
                 setEditionFilter(next);
                 if (next !== 'shanghai') setDistrictFilter('all');
-                if (next === 'shanghai' || next === 'renjiao') {
-                  onChangeTextbookEdition(next);
+                if (next === 'shanghai') {
+                  onChangeTextbookEdition('shanghai');
                 }
               }}
               className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-600"
             >
               <option value="all">全部教材来源</option>
               <option value="shanghai">上教版 · 上海各区真题</option>
-              <option value="renjiao">人教版 · 统编教材同步</option>
               <option value="custom_scan">家长拍照 / 导题入库 ({localQuestions.length})</option>
             </select>
 
@@ -811,13 +794,6 @@ export const PracticeLabView: React.FC<PracticeLabViewProps> = ({
                                 上教版{q.district ? `·${q.district}` : ''}
                               </span>
                             </>
-                          ) : q.edition === 'renjiao' ? (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="text-blue-700 font-medium">
-                                人教版{q.examType ? `·${q.examType}` : ''}
-                              </span>
-                            </>
                           ) : null}
                         </div>
                         {mistake && mistake.status !== 'mastered' ? (
@@ -952,16 +928,7 @@ export const PracticeLabView: React.FC<PracticeLabViewProps> = ({
                         </span>
                       </>
                     )}
-                    {activeQuestion.edition === 'renjiao' && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="text-blue-700 font-semibold">
-                          人教版
-                          {activeQuestion.examYear ? ` · ${activeQuestion.examYear}` : ''}
-                          {activeQuestion.examType ? ` · ${activeQuestion.examType}` : ''}
-                        </span>
-                      </>
-                    )}
+
                     {(activeQuestion.source === 'doubao' ||
                       activeQuestion.source === 'custom') && (
                       <>
