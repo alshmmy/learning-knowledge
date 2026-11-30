@@ -9,8 +9,14 @@ if [ ! -d node_modules ]; then
   echo "首次运行，正在安装依赖…"
   npm install --no-audit --no-fund || exit 1
 fi
-if [ ! -d dist ]; then
-  echo "正在构建前端…"
+needs_build=0
+if [ ! -f dist/index.html ]; then
+  needs_build=1
+elif [ -n "$(find src index.html vite.config.ts server.ts -newer dist/index.html -print -quit 2>/dev/null)" ]; then
+  needs_build=1
+fi
+if [ "$needs_build" = "1" ]; then
+  echo "源码有更新或缺少构建产物，正在构建前端…"
   npm run build || exit 1
 fi
 if [ ! -f .env ]; then
