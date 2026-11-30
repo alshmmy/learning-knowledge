@@ -132,6 +132,8 @@ export default defineConfig(({ mode }) => {
               workbox: {
                 maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
                 globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+                globIgnores: ['download/**', 'offline/**'],
+                navigateFallbackDenylist: [/^\/offline/, /^\/download\//],
               },
               devOptions: {
                 enabled: true,

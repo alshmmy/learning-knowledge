@@ -217,7 +217,120 @@ app.get('/download/k12-offline.html', (_req, res) => {
       .send('离线单文件版尚未构建，请先运行 npm run build:html。');
     return;
   }
-  res.download(offlineHtmlPath, '全科知识图谱-离线单文件版.html');
+  res.download(offlineHtmlPath, '全科知识图谱-点我直接打开.html');
+});
+
+app.get('/download/k12-offline.zip', (_req, res) => {
+  const offlineZipPath = path.resolve(__dirname, 'dist-offline', 'k12-offline.zip');
+  if (!fs.existsSync(offlineZipPath)) {
+    res
+      .status(404)
+      .type('text/plain; charset=utf-8')
+      .send('离线压缩包尚未构建，请先运行 npm run build:html。');
+    return;
+  }
+  res.download(offlineZipPath, '全科知识图谱-手机电脑离线包.zip');
+});
+
+app.get('/offline', (req, res) => {
+  const ua = String(req.headers['user-agent'] || '').toLowerCase();
+  const isWeChatOrQQ = /micromessenger|qq\//.test(ua);
+  const offlineZipExists = fs.existsSync(
+    path.resolve(__dirname, 'dist-offline', 'k12-offline.zip')
+  );
+  const offlineHtmlExists = fs.existsSync(
+    path.resolve(__dirname, 'dist-offline', 'index.html')
+  );
+
+  res.type('html').send(`<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>下载离线包 / 安装到桌面 · 全科知识图谱</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px 16px 40px;
+      background: #f7f8fa;
+      color: #0f172a;
+      font-family: 'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+    }
+    .card {
+      max-width: 480px;
+      margin: 0 auto;
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 16px;
+      padding: 22px 20px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+    }
+    h1 { font-size: 18px; margin: 0 0 6px; color: #0f172a; }
+    .sub { font-size: 13px; color: #64748b; line-height: 1.5; margin: 0 0 18px; }
+    .warn {
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      color: #92400e;
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 13px;
+      line-height: 1.6;
+      margin-bottom: 16px;
+    }
+    .btn {
+      display: block;
+      width: 100%;
+      text-align: center;
+      text-decoration: none;
+      padding: 12px 16px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 600;
+      margin-bottom: 10px;
+    }
+    .btn-primary { background: #1d4ed8; color: #ffffff; }
+    .btn-secondary { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
+    .btn-ghost { background: #f8fafc; color: #334155; border: 1px solid #e2e8f0; }
+    .guide {
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid #e2e8f0;
+      font-size: 12.5px;
+      color: #475569;
+      line-height: 1.7;
+    }
+    .guide b { color: #0f172a; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>全科知识图谱 · 10,000题离线包</h1>
+    <p class="sub">内置小学到高中全学科 61 个知识点与 10,000 道题目，零配置、免安装环境，华为/苹果/电脑均可用。</p>
+    ${
+      isWeChatOrQQ
+        ? `<div class="warn"><b>当前正在微信/QQ内打开：</b>微信内置窗口会限制直接下载或保存桌面图标。请点击右上角 <b>···</b>，选择 <b>在默认浏览器打开（Safari / 华为浏览器）</b> 后再操作！</div>`
+        : ''
+    }
+    <a class="btn btn-primary" href="/">1. 直接进入应用（可添加到手机桌面离线用）</a>
+    ${
+      offlineZipExists
+        ? `<a class="btn btn-secondary" href="/download/k12-offline.zip" download="全科知识图谱-手机电脑离线包.zip">2. 下载离线压缩包（.zip，约 700KB）</a>`
+        : ''
+    }
+    ${
+      offlineHtmlExists
+        ? `<a class="btn btn-ghost" href="/download/k12-offline.html" download="全科知识图谱-点我直接打开.html">3. 下载单文件版（.html，免解压直接用）</a>`
+        : ''
+    }
+    <div class="guide">
+      <b>苹果手机（Safari）：</b>点击按钮 1 进入后，点底部「分享」图标 → <b>添加到主屏幕</b>，即可像 App 一样桌面点开且断网可用。<br/>
+      <b>华为手机（华为浏览器）：</b>进入后点底部菜单 → <b>添加到桌面 / 安装应用</b>；或下载离线包解压后用「华为浏览器」打开 <code>.html</code>。<br/>
+      <b>电脑：</b>下载后直接双击 <code>.html</code> 即可使用。
+    </div>
+  </div>
+</body>
+</html>`);
 });
 
 app.get('/api/ai/providers', (_req, res) => {
