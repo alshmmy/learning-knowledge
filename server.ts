@@ -21,7 +21,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 // Allow compressed base64 mistake photos & PDF/Word documents up to 14MB
 app.use(express.json({ limit: '14mb' }));
