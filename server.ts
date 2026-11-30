@@ -511,6 +511,7 @@ app.get('/api/health', (_req, res) => {
   const providers = getDomesticProviders();
   res.json({
     ok: true,
+    mode: process.env.NODE_ENV === 'production' ? 'production' : 'development',
     build: readBuildStamp(),
     providers: {
       doubao: Boolean(providers.doubao.apiKey),
@@ -1638,6 +1639,8 @@ async function startServer() {
         res.status(404).type('text/plain').send('Not Found');
         return;
       }
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

@@ -13,7 +13,8 @@ say() { printf '%s\n' "$*"; }
 # 结束占用本端口的旧服务（依次尝试 lsof / fuser / ss，适配 macOS 与 Linux）
 stop_port_service() {
   if command -v lsof >/dev/null 2>&1; then
-    pids=$(lsof -ti "tcp:${PORT_NUM}" 2>/dev/null || true)
+    # 只取 LISTEN 状态的进程，避免误杀连到本端口的浏览器客户端
+    pids=$(lsof -ti "tcp:${PORT_NUM}" -sTCP:LISTEN 2>/dev/null || true)
     if [ -n "${pids}" ]; then
       kill ${pids} >/dev/null 2>&1 || true
       return 0
@@ -101,24 +102,55 @@ if command -v python3 >/dev/null 2>&1; then
 fi
 
 # ---------- 5. 启动 / 重启 ----------
-if service_alive && [ "${needs_build}" = "1" ]; then
-  say "检测到端口 ${PORT_NUM} 上已有旧服务，正在重启以加载新构建…"
-  stop_port_service || true
-  sleep 1
-fi
+read_mode() {
+  curl -sf --max-time 3 "http://${HOST_ADDR}:${PORT_NUM}/api/health" 2>/dev/null \
+    | tr -d '\n' \
+    | sed -n 's/.*"mode":"\([^"]*\)".*/\1/p'
+}
 
-if service_alive; then
-  say "服务已在运行：${URL}"
-else
-  start_service
+read_stamp() {
+  curl -sf --max-time 3 "http://${HOST_ADDR}:${PORT_NUM}/api/health" 2>/dev/null \
+    | tr -d '\n' \
+    | sed -n 's/.*"indexMtime":"\([^"]*\)".*/\1/p'
+}
+
+wait_ready() {
   i=0
   while [ "${i}" -lt 60 ]; do
-    if service_alive; then break; fi
+    if service_alive; then return 0; fi
     sleep 0.5
     i=$((i + 1))
   done
-  if service_alive; then
+  return 1
+}
+
+STAMP=$(read_stamp)
+MODE=$(read_mode)
+
+if service_alive; then
+  if [ "${needs_build}" = "1" ]; then
+    say "检测到端口 ${PORT_NUM} 上已有旧服务，正在重启以加载新构建…"
+    stop_port_service || true
+    sleep 1
+    start_service
+    wait_ready || { say "重启超时，请查看 server.log"; tail -n 20 server.log 2>/dev/null; exit 1; }
+    STAMP=$(read_stamp)
+  elif [ "${MODE}" != "production" ] || [ -z "${STAMP}" ]; then
+    # 端口被别的程序占着（例如残留的开发模式进程），生产构建根本没在服务
+    say "端口 ${PORT_NUM} 上运行的不是生产构建（模式：${MODE:-未知}），正在重启为生产模式…"
+    stop_port_service || true
+    sleep 1
+    start_service
+    wait_ready || { say "重启超时，请查看 server.log"; tail -n 20 server.log 2>/dev/null; exit 1; }
+    STAMP=$(read_stamp)
+  else
+    say "服务已在运行：${URL}"
+  fi
+else
+  start_service
+  if wait_ready; then
     say "已启动：${URL}（日志 server.log）"
+    STAMP=$(read_stamp)
   else
     say "启动超时，请查看 server.log"
     tail -n 20 server.log 2>/dev/null || true
@@ -127,13 +159,12 @@ else
 fi
 
 # ---------- 6. 构建信息与提示 ----------
-STAMP=$(curl -sf --max-time 3 "http://${HOST_ADDR}:${PORT_NUM}/api/health" 2>/dev/null \
-  | tr -d '\n' \
-  | sed -n 's/.*"indexMtime":"\([^"]*\)".*/\1/p')
 if [ -n "${STAMP}" ]; then
   say "当前页面构建时间：${STAMP}"
+else
+  say "警告：未能读取构建信息，页面可能不是最新的生产构建，请检查 server.log"
 fi
-say "提示：如果浏览器仍显示旧界面，请在页面按 Ctrl+Shift+R 强制刷新（PWA 缓存）。"
+say "提示：如果浏览器仍显示旧界面，请按 Ctrl+Shift+R 强制刷新（浏览器缓存的旧页面会指向已删除的旧脚本）。"
 
 # ---------- 7. 打开浏览器 ----------
 if command -v open >/dev/null 2>&1; then

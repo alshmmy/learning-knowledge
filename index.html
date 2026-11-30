@@ -34,17 +34,51 @@
     <script>
       (function () {
         var bootErrors = [];
+        var RETRY_KEY = 'k12_boot_retry_at';
+
+        // 捕获阶段监听：既能拿到运行时异常，也能拿到脚本 404 这类资源错误
         window.addEventListener('error', function (ev) {
-          if (!window.__K12_APP_MOUNTED__ && ev && ev.message) {
+          if (window.__K12_APP_MOUNTED__) return;
+          if (ev && ev.message) {
             bootErrors.push(String(ev.message));
+            return;
           }
-        });
+          if (ev && ev.target && ev.target.tagName === 'SCRIPT') {
+            bootErrors.push('入口脚本加载失败：' + (ev.target.src || '(未知地址)'));
+          }
+        }, true);
+
+        function canAutoRetry() {
+          try {
+            var last = Number(sessionStorage.getItem(RETRY_KEY) || 0);
+            return !(last && Date.now() - last < 60000);
+          } catch (e) {
+            return false;
+          }
+        }
+        function markAutoRetried() {
+          try {
+            sessionStorage.setItem(RETRY_KEY, String(Date.now()));
+          } catch (e) {}
+        }
         setTimeout(function () {
           if (window.__K12_APP_MOUNTED__) return;
           var hint = document.getElementById('k12-boot-hint');
           if (!hint) return;
           var isFile = window.location && window.location.protocol === 'file:';
           var hasSrcEntry = !!document.querySelector('script[src*="/src/main.tsx"]');
+
+          // 网络访问（http/https）下首次未挂载：自动带随机参数重载一次，
+          // 绕过浏览器缓存的旧 index.html（旧 HTML 会指向已被删除的旧 bundle，直接 404）
+          if (!isFile && canAutoRetry()) {
+            markAutoRetried();
+            var sep = window.location.search ? '&' : '?';
+            window.location.replace(
+              window.location.pathname + window.location.search + sep + 'nocache=' + Date.now()
+            );
+            return;
+          }
+
           var msg = '';
           if (hasSrcEntry && isFile) {
             msg =
@@ -57,11 +91,19 @@
               '2. 如仍空白，请确保打开的是 <code>dist-offline/index.html</code> 单文件版本。';
           } else {
             msg =
-              '页面脚本未能正常挂载（可能受网络或内置浏览器限制）。请尝试刷新页面，或切换至 Safari / 华为浏览器 / Chrome 打开。';
+              '页面脚本未能正常挂载，自动重试后仍未成功。<br/><br/>' +
+              '<b>手动解决：</b>1）按 <code>Ctrl+Shift+R</code> 强制刷新；' +
+              '2）开发者工具 → Application → Service Workers → 点击 <b>Unregister</b> 后刷新；' +
+              '3）确认已执行 <code>npm run build</code> 并重启服务（<code>./启动.sh</code>）。';
           }
-          if (bootErrors.length > 0) {
-            msg += '<div style="margin-top:10px;padding:8px;background:#f8fafc;border-radius:8px;font-size:12px;color:#b91c1c;">异常信息：' + bootErrors[0] + '</div>';
-          }
+          var detail =
+            bootErrors.length > 0
+              ? bootErrors[0]
+              : '未捕获到具体异常；当前页面地址：' + window.location.href;
+          msg +=
+            '<div style="margin-top:10px;padding:8px;background:#f8fafc;border-radius:8px;font-size:12px;color:#b91c1c;word-break:break-all;">诊断信息：' +
+            detail +
+            '</div>';
           hint.innerHTML = msg;
         }, 3500);
       })();

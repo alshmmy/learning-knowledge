@@ -154,6 +154,16 @@ curl http://127.0.0.1:3000/api/health
 
 若两者都对得上但界面仍是旧的，就是浏览器 PWA 缓存：在页面按 `Ctrl+Shift+R` 强刷；或 F12 → Application → Service Workers → Unregister 后刷新。
 
+**页面停在「正在启动「学脉通」学习系统…」或提示脚本未能挂载**
+
+典型原因是浏览器缓存了旧版 `index.html`：旧 HTML 指向的脚本文件名在当前构建里已不存在，请求返回 404，页面自然无法挂载。本项目已做三层处理：
+
+1. 服务端对 `index.html` 返回 `Cache-Control: no-store`，不再缓存页面骨架；
+2. 页面内置守护逻辑，3 秒内未挂载会**自动带随机参数重载一次**绕过缓存；
+3. 仍失败时把真实原因（如"入口脚本加载失败：…"）直接显示在页面上，便于定位。
+
+手动兜底：`Ctrl+Shift+R` 强刷；或在开发者工具 → Application → Service Workers 点 Unregister 后刷新。
+
 **端口 3000 被占用**
 
 ```bash
