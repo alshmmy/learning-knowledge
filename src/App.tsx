@@ -33,6 +33,7 @@ import { HomeOverviewView } from './components/HomeOverviewView';
 import { KnowledgeGraphView } from './components/KnowledgeGraphView';
 import { AdaptiveDiagnosisView } from './components/AdaptiveDiagnosisView';
 import { PracticeLabView } from './components/PracticeLabView';
+import { VisualLabView } from './components/VisualLabView';
 import { MistakeExamView } from './components/MistakeExamView';
 import { ProgressReportView } from './components/ProgressReportView';
 import { ArchitectureBlueprintView } from './components/ArchitectureBlueprintView';
@@ -683,6 +684,8 @@ export default function App() {
             onGoToMistakes={() => setActiveTab('mistakes')}
           />
         )}
+
+        {activeTab === 'visual' && <VisualLabView />}
 
         {activeTab === 'mistakes' && (
           <MistakeExamView
