@@ -29,6 +29,7 @@ import {
   saveLocalQuestions,
 } from './utils/localQuestionDb';
 import { QUESTIONS } from './data/k12Questions';
+import PaperPracticeView from './components/PaperPracticeView';
 import SyllabusView from './components/SyllabusView';
 import { TopBar } from './components/TopBar';
 import { HomeOverviewView } from './components/HomeOverviewView';
@@ -694,6 +695,14 @@ export default function App() {
               const node = NODE_MAP[nodeId];
               if (node) handlePracticeNode(node);
             }}
+          />
+        )}
+
+        {activeTab === 'paper' && (
+          <PaperPracticeView
+            questions={[...localQuestions, ...QUESTIONS]}
+            onRecordAttempt={handleRecordAttempt}
+            onStartMistakeExam={handleQuickStartExam}
           />
         )}
 

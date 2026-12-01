@@ -161,6 +161,7 @@ export type AppTab =
   | 'graph'
   | 'diagnosis'
   | 'practice'
+  | 'paper'
   | 'mistakes'
   | 'report'
   | 'visual'
