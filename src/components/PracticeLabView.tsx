@@ -446,7 +446,7 @@ export const PracticeLabView: React.FC<PracticeLabViewProps> = ({
               <span className="tabular-nums font-semibold text-slate-900">
                 {QUESTIONS.length.toLocaleString()}
               </span>{' '}
-              题，含上教版题库 + 自建/拍照题{' '}
+              道人工编写题，另有自建/拍照题{' '}
               <span className="tabular-nums font-semibold text-blue-700">
                 {localQuestions.length}
               </span>{' '}

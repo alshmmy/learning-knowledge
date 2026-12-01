@@ -1,3 +1,4 @@
+import { REAL_QUESTIONS } from './k12RealBank';
 import {
   DailyProgress,
   MistakeRecord,
@@ -5,10 +6,6 @@ import {
 } from '../types/curriculum';
 import { EXTRA_STEM_QUESTIONS } from './k12ExtraQuestionsStem';
 import { EXTRA_HUMANITIES_QUESTIONS } from './k12ExtraQuestionsHumanities';
-import { generateProceduralStemQuestions } from './k12ProceduralStem';
-import { generateProceduralHumanitiesQuestions } from './k12ProceduralHumanities';
-import { generateShanghaiEditionQuestions } from './k12ShanghaiBank';
-import { generateGradedReinforcementQuestions } from './k12GradedReinforcementBank';
 
 const ALL_QUESTIONS: Question[] = [
   // ================= 小学题目 =================
@@ -1349,10 +1346,12 @@ const ALL_QUESTIONS: Question[] = [
   },
   ...EXTRA_STEM_QUESTIONS,
   ...EXTRA_HUMANITIES_QUESTIONS,
-  ...generateProceduralStemQuestions(),
-  ...generateProceduralHumanitiesQuestions(),
-  ...generateShanghaiEditionQuestions(),
-  ...generateGradedReinforcementQuestions(),
+  // 真题库（当前为空，导入真实考题后自动生效）
+  ...REAL_QUESTIONS,
+  // 模板批量生成的题目已全部下线（2026-12-01），只保留人工编写的题目。
+  // 如需恢复：从 git 历史取回本文件，或重新引入下列生成器。
+  //   generateProceduralStemQuestions() / generateProceduralHumanitiesQuestions()
+  //   generateShanghaiEditionQuestions() / generateGradedReinforcementQuestions()
 ];
 
 // 已下线人教版体系，只保留上教版（沪教五四制）题目
