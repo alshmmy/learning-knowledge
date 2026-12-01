@@ -1,3 +1,4 @@
+import { SYLLABUS_NODES } from './k12SyllabusNodes';
 import { KnowledgeNode } from '../types/curriculum';
 import { EXTRA_KNOWLEDGE_NODES } from './k12ExtraNodes';
 
@@ -1670,6 +1671,7 @@ export const KNOWLEDGE_NODES: KnowledgeNode[] = [
     baseMastery: 81,
   },
   ...EXTRA_KNOWLEDGE_NODES,
+  ...SYLLABUS_NODES,
 ];
 
 export const NODE_MAP = Object.fromEntries(

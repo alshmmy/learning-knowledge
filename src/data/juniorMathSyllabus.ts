@@ -51,7 +51,7 @@ export const JUNIOR_MATH_BOOKS: JuniorBook[] = [
       { no: 1, title: '有理数', nodeIds: RAT },
       { no: 2, title: '简单的代数式', nodeIds: EQ },
       { no: 3, title: '一元一次方程', nodeIds: EQ },
-      { no: 4, title: '线段与角', nodeIds: [] },
+      { no: 4, title: '线段与角', nodeIds: ['jun_math_segment_angle'] },
     ],
     legacyChapters: [
       { no: 1, title: '数的整除' },
@@ -69,10 +69,10 @@ export const JUNIOR_MATH_BOOKS: JuniorBook[] = [
     grade: 6,
     term: '下',
     chapters: [
-      { no: 5, title: '比与比例', nodeIds: [] },
+      { no: 5, title: '比与比例', nodeIds: ['jun_math_ratio_proportion'] },
       { no: 6, title: '圆与扇形', nodeIds: CIRC },
       { no: 7, title: '可能性与统计图表', added: true, nodeIds: STAT },
-      { no: 8, title: '圆柱与圆锥', added: true, nodeIds: [] },
+      { no: 8, title: '圆柱与圆锥', added: true, nodeIds: ['jun_math_cylinder_cone'] },
       { no: 9, title: '二元一次方程组', nodeIds: EQ },
     ],
     legacyChapters: [],
@@ -153,7 +153,7 @@ export const JUNIOR_MATH_BOOKS: JuniorBook[] = [
       { no: 27, title: '反比例函数', nodeIds: FUNC },
       { no: 28, title: '相似三角形', nodeIds: TRI },
       { no: 29, title: '三角初步', nodeIds: TRIG },
-      { no: 30, title: '投影与视图', added: true, nodeIds: [] },
+      { no: 30, title: '投影与视图', added: true, nodeIds: ['jun_math_projection_view'] },
     ],
     legacyChapters: [
       { no: 24, title: '相似三角形' },

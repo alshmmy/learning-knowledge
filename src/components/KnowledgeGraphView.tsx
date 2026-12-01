@@ -90,6 +90,25 @@ const STAGE_PALETTE: Record<
   },
 };
 
+const PANORAMA_LANES: { id: SubjectId; label: string }[] = [
+  { id: 'math', label: '数学' },
+  { id: 'science', label: '科学' },
+  { id: 'physics', label: '物理' },
+  { id: 'chemistry', label: '化学' },
+  { id: 'biology', label: '生物 / 生命' },
+  { id: 'chinese', label: '语文' },
+  { id: 'english', label: '英语' },
+  { id: 'history', label: '历史' },
+  { id: 'geography', label: '地理' },
+  { id: 'politics', label: '道法 / 政治' },
+];
+
+const PANORAMA_STAGE_CENTERS: Record<StageId, number> = {
+  primary: 193,
+  junior: 574,
+  senior: 1010,
+};
+
 const SUBJECT_SWIMLANES: { label: string; y: number; h: number }[] = [
   { label: '数学', y: 54, h: 212 },
   { label: '科学 / 物理', y: 278, h: 234 },
@@ -230,14 +249,56 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
 
   const layoutData = useMemo(() => {
     if (subjectFilter === 'all') {
+      // 全景视图：按「学科泳道 + 学段列」自动排布，不再依赖节点里写死的 x/y。
+      // 这样教材目录补进来的新节点不用逐一手工调坐标，泳道也会随之加高。
       const posMap: Record<string, { x: number; y: number }> = {};
-      for (const n of KNOWLEDGE_NODES) {
-        posMap[n.id] = { x: n.x, y: n.y };
+      const lanes: { label: string; y: number; h: number }[] = [];
+      let cursorY = 54;
+      let maxRows = 1;
+
+      for (const lane of PANORAMA_LANES) {
+        const laneNodes = KNOWLEDGE_NODES.filter((n) => n.subject === lane.id);
+        if (laneNodes.length === 0) continue;
+
+        const byStage: Record<StageId, KnowledgeNode[]> = {
+          primary: laneNodes.filter((n) => n.stage === 'primary'),
+          junior: laneNodes.filter((n) => n.stage === 'junior'),
+          senior: laneNodes.filter((n) => n.stage === 'senior'),
+        };
+
+        let laneRows = 1;
+        (['primary', 'junior', 'senior'] as StageId[]).forEach((stg) => {
+          const list = byStage[stg];
+          if (list.length === 0) return;
+          const cols = list.length <= 4 ? 1 : 2;
+          const rows = Math.ceil(list.length / cols);
+          laneRows = Math.max(laneRows, rows);
+          list.forEach((n, idx) => {
+            const col = cols === 1 ? 0 : idx % 2;
+            const row = cols === 1 ? idx : Math.floor(idx / 2);
+            const cx =
+              cols === 1
+                ? PANORAMA_STAGE_CENTERS[stg]
+                : PANORAMA_STAGE_CENTERS[stg] + (col === 0 ? -90 : 90);
+            posMap[n.id] = { x: cx, y: cursorY + 34 + row * 82 };
+          });
+        });
+
+        const laneHeight = Math.max(112, laneRows * 82 + 34);
+        lanes.push({ label: lane.label, y: cursorY, h: laneHeight });
+        cursorY += laneHeight + 8;
+        maxRows = Math.max(maxRows, laneRows);
       }
+
+      for (const n of KNOWLEDGE_NODES) {
+        if (!posMap[n.id]) posMap[n.id] = { x: n.x, y: n.y };
+      }
+
       return {
         positions: posMap,
-        viewBoxHeight: 1630,
+        viewBoxHeight: Math.max(760, cursorY + 20),
         isCompact: false,
+        lanes,
       };
     }
 
@@ -300,6 +361,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       positions: posMap,
       viewBoxHeight: Math.max(460, 150 + maxRows * 82),
       isCompact: true,
+      lanes: SUBJECT_SWIMLANES,
     };
   }, [subjectFilter]);
 
@@ -1088,7 +1150,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
 
                     {!layoutData.isCompact && (
                       <g>
-                        {SUBJECT_SWIMLANES.map((lane) => (
+                        {layoutData.lanes.map((lane) => (
                           <g key={lane.label}>
                             <line
                               x1="24"
