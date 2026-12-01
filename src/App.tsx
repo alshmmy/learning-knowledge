@@ -28,6 +28,8 @@ import {
   loadLocalQuestions,
   saveLocalQuestions,
 } from './utils/localQuestionDb';
+import { QUESTIONS } from './data/k12Questions';
+import SyllabusView from './components/SyllabusView';
 import { TopBar } from './components/TopBar';
 import { HomeOverviewView } from './components/HomeOverviewView';
 import { KnowledgeGraphView } from './components/KnowledgeGraphView';
@@ -682,6 +684,16 @@ export default function App() {
             onOpenQuestionScanner={handleOpenQuestionScanner}
             onDeleteLocalQuestion={handleDeleteLocalQuestion}
             onGoToMistakes={() => setActiveTab('mistakes')}
+          />
+        )}
+
+        {activeTab === 'syllabus' && (
+          <SyllabusView
+            questions={[...localQuestions, ...QUESTIONS]}
+            onPracticeNode={(nodeId) => {
+              const node = NODE_MAP[nodeId];
+              if (node) handlePracticeNode(node);
+            }}
           />
         )}
 

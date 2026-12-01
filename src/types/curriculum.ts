@@ -164,4 +164,5 @@ export type AppTab =
   | 'mistakes'
   | 'report'
   | 'visual'
+  | 'syllabus'
   | 'architecture';

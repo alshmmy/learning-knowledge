@@ -14,6 +14,7 @@ const NAV_ITEMS: { id: AppTab; label: string }[] = [
   { id: 'graph', label: '知识图谱' },
   { id: 'diagnosis', label: '前置诊断' },
   { id: 'practice', label: '学科练习' },
+  { id: 'syllabus', label: '教材目录' },
   { id: 'visual', label: '公式可视化' },
   { id: 'mistakes', label: '错题组卷' },
 ];
